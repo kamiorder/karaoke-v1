@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Karaoke System — Architecture</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --panel: #1a2332;
+      --panel-2: #243044;
+      --border: #2d3a4f;
+      --text: #e7ecf3;
+      --muted: #9aa8bc;
+      --accent: #5b9fd4;
+      --accent-2: #7dcea0;
+      --warn: #e8b86d;
+      --code-bg: #0a0e14;
+      --line: #3d4f66;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      font-size: 15px;
+    }
+
+    header {
+      border-bottom: 1px solid var(--border);
+      background: linear-gradient(180deg, #152033 0%, var(--bg) 100%);
+      padding: 2.5rem 1.5rem 2rem;
+    }
+
+    header .wrap, main, footer .wrap {
+      max-width: 920px;
+      margin: 0 auto;
+    }
+
+    h1 {
+      margin: 0 0 0.5rem;
+      font-size: 1.75rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .subtitle {
+      color: var(--muted);
+      margin: 0;
+      max-width: 42em;
+      font-size: 1.05rem;
+    }
+
+    nav.toc {
+      margin-top: 1.5rem;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+
+    nav.toc a {
+      color: var(--accent);
+      text-decoration: none;
+      font-size: 0.85rem;
+      padding: 0.3rem 0.65rem;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      background: var(--panel);
+    }
+
+    nav.toc a:hover {
+      border-color: var(--accent);
+      background: var(--panel-2);
+    }
+
+    main {
+      padding: 1.5rem 1.5rem 3rem;
+    }
+
+    section {
+      margin-bottom: 2.5rem;
+    }
+
+    h2 {
+      font-size: 1.25rem;
+      margin: 0 0 1rem;
+      padding-bottom: 0.4rem;
+      border-bottom: 1px solid var(--border);
+      color: #fff;
+    }
+
+    h3 {
+      font-size: 1rem;
+      margin: 1.25rem 0 0.6rem;
+      color: var(--accent-2);
+    }
+
+    p { margin: 0.6rem 0; color: var(--text); }
+    .muted { color: var(--muted); }
+
+    a { color: var(--accent); }
+
+    .diagram {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1rem 1.1rem;
+      overflow-x: auto;
+      font-family: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+      font-size: 0.78rem;
+      line-height: 1.4;
+      color: #c5d0de;
+      white-space: pre;
+    }
+
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 0.85rem;
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1rem 1.1rem;
+    }
+
+    .card h3 {
+      margin: 0 0 0.5rem;
+      color: var(--accent);
+    }
+
+    .card ol, .card ul {
+      margin: 0.4rem 0 0;
+      padding-left: 1.2rem;
+      color: var(--muted);
+    }
+
+    .card li { margin: 0.25rem 0; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.92rem;
+      background: var(--panel);
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+
+    th, td {
+      text-align: left;
+      padding: 0.65rem 0.85rem;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    th {
+      background: var(--panel-2);
+      color: #fff;
+      font-weight: 600;
+      font-size: 0.85rem;
+    }
+
+    tr:last-child td { border-bottom: none; }
+
+    code, .mono {
+      font-family: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+      font-size: 0.88em;
+    }
+
+    code {
+      background: var(--code-bg);
+      padding: 0.12em 0.4em;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+    }
+
+    pre.json {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1rem;
+      overflow-x: auto;
+      font-family: ui-monospace, Menlo, Consolas, monospace;
+      font-size: 0.82rem;
+      color: #c5d0de;
+      margin: 0.75rem 0;
+    }
+
+    .flow-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      align-items: center;
+      margin: 0.75rem 0;
+    }
+
+    .pill {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.45rem 0.75rem;
+      font-size: 0.85rem;
+    }
+
+    .arrow {
+      color: var(--muted);
+      font-size: 1.1rem;
+    }
+
+    .note {
+      background: rgba(232, 184, 109, 0.08);
+      border: 1px solid rgba(232, 184, 109, 0.35);
+      border-left: 3px solid var(--warn);
+      border-radius: 8px;
+      padding: 0.75rem 1rem;
+      color: var(--muted);
+      margin: 1rem 0;
+    }
+
+    .note strong { color: var(--warn); }
+
+    ul.plain {
+      margin: 0.5rem 0;
+      padding-left: 1.25rem;
+      color: var(--muted);
+    }
+
+    ul.plain li { margin: 0.3rem 0; }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 1.25rem 1.5rem 2rem;
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+
+    @media (max-width: 600px) {
+      h1 { font-size: 1.4rem; }
+      .diagram { font-size: 0.65rem; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <h1>Karaoke System — Architecture</h1>
+      <p class="subtitle">
+        Local-first web app: one Python process serves the API, static Admin/User UIs, and video files.
+        Catalog lives in SQLite; music-video binaries stay on disk. Admin builds completed tracks;
+        users only play those with a synchronized lyric overlay.
+      </p>
+      <nav class="toc" aria-label="Table of contents">
+        <a href="#overview">Overview</a>
+        <a href="#roles">Roles</a>
+        <a href="#layout">Layout</a>
+        <a href="#data">Data model</a>
+        <a href="#api">API &amp; media</a>
+        <a href="#timing">Lyric timing</a>
+        <a href="#stack">Stack</a>
+        <a href="#nongoals">Non-goals</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section id="overview">
+      <h2>1. High-level overview</h2>
+      <p class="muted">
+        Browser clients talk to a single HTTP server on port <code>8765</code>.
+        The server routes JSON APIs, static pages from <code>public/</code>, and range-served video files.
+      </p>
+      <div class="diagram" role="img" aria-label="System architecture diagram">┌─────────────────────────────────────────────────────────────┐
+│  Browser                                                     │
+│  ┌──────────────────┐    ┌──────────────────┐               │
+│  │ admin.html / js  │    │ user.html / js   │               │
+│  │ Download, lyrics │    │ Completed only   │               │
+│  │ Match, offset,   │    │ Play + overlay   │               │
+│  │ Complete         │    │                  │               │
+│  └────────┬─────────┘    └────────┬─────────┘               │
+│           │  fetch /api/*         │                          │
+│           │  &lt;video src=/media/…&gt; │                          │
+│           └───────────┬───────────┘                          │
+│                       │                                      │
+│              common.js (lyric sync helpers)                  │
+└───────────────────────┼──────────────────────────────────────┘
+                        │ HTTP :8765
+┌───────────────────────▼──────────────────────────────────────┐
+│  backend/server.py  (ThreadingHTTPServer)                     │
+│  • REST JSON API                                              │
+│  • Static files from public/                                  │
+│  • Range-serve videos from media/videos/                      │
+└───────┬─────────────────┬──────────────────┬─────────────────┘
+        │                 │                  │
+        ▼                 ▼                  ▼
+┌───────────────┐ ┌───────────────┐ ┌──────────────────────────┐
+│ download.py   │ │ lyrics.py     │ │ library.py               │
+│ yt-dlp jobs   │ │ Genius fetch  │ │ SQLite CRUD + migration  │
+│ → .mp4 on disk│ │ LRC / timing  │ │ media/library.db         │
+└───────────────┘ └───────────────┘ └──────────────────────────┘
+        │                                      │
+        ▼                                      ▼
+ media/videos/*.mp4              media/library.db
+                                 (videos, lyrics+lines,
+                                  tracks, downloads)</div>
+    </section>
+
+    <section id="roles">
+      <h2>2. Roles &amp; product flow</h2>
+      <div class="cards">
+        <div class="card">
+          <h3>Admin</h3>
+          <ol>
+            <li>Download MV via <code>yt-dlp</code> (URL or search)</li>
+            <li>Fetch lyrics from Genius.com</li>
+            <li>Create draft track (video + lyrics)</li>
+            <li>If untimed → even spacing applied</li>
+            <li>Adjust offset / edit LRC or text</li>
+            <li>Mark track <strong>completed</strong></li>
+          </ol>
+        </div>
+        <div class="card">
+          <h3>User</h3>
+          <ol>
+            <li>Browse <strong>completed</strong> tracks only</li>
+            <li>Select a track → playback payload</li>
+            <li>MV plays with lyric overlay</li>
+            <li>Play / pause / seek / volume</li>
+          </ol>
+        </div>
+      </div>
+      <div class="flow-row" style="margin-top:1.25rem">
+        <span class="pill">Download MV</span>
+        <span class="arrow">→</span>
+        <span class="pill">Fetch lyrics</span>
+        <span class="arrow">→</span>
+        <span class="pill">Match track</span>
+        <span class="arrow">→</span>
+        <span class="pill">Sync (offset / LRC)</span>
+        <span class="arrow">→</span>
+        <span class="pill">Complete</span>
+        <span class="arrow">→</span>
+        <span class="pill">User plays</span>
+      </div>
+    </section>
+
+    <section id="layout">
+      <h2>3. Directory layout</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Path</th>
+            <th>Role</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>SPEC.md</code> / <code>AGENTS.md</code></td>
+            <td>Product rules (source of truth for agents)</td>
+          </tr>
+          <tr>
+            <td><code>backend/server.py</code></td>
+            <td>HTTP entry: API + static + media</td>
+          </tr>
+          <tr>
+            <td><code>backend/download.py</code></td>
+            <td>Background <code>yt-dlp</code> downloads</td>
+          </tr>
+          <tr>
+            <td><code>backend/lyrics.py</code></td>
+            <td>Genius scrape, LRC parse, even timing</td>
+          </tr>
+          <tr>
+            <td><code>backend/library.py</code></td>
+            <td>SQLite schema, CRUD, legacy JSON import</td>
+          </tr>
+          <tr>
+            <td><code>public/</code></td>
+            <td>Admin UI, User UI, shared <code>common.js</code></td>
+          </tr>
+          <tr>
+            <td><code>media/library.db</code></td>
+            <td>Catalog (source of truth)</td>
+          </tr>
+          <tr>
+            <td><code>media/videos/</code></td>
+            <td>Downloaded MVs (not stored inside SQLite)</td>
+          </tr>
+          <tr>
+            <td><code>tests/</code></td>
+            <td>Smoke test + checklist</td>
+          </tr>
+          <tr>
+            <td><code>run.sh</code></td>
+            <td>Starts server on port <strong>8765</strong></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="data">
+      <h2>4. Data model (SQLite)</h2>
+      <p class="muted">
+        Source of truth: <code>media/library.db</code>.
+        String IDs use prefixes: <code>vid_</code>, <code>lyr_</code>, <code>trk_</code>, <code>dl_</code>.
+        Tracks are the match records that join a video to a lyrics set.
+      </p>
+      <div class="diagram" role="img" aria-label="Entity relationship diagram">videos                          lyrics
+──────                          ──────
+id (vid_…)                      id (lyr_…)
+title, filename, duration       title, artist
+source_url, created_at          lines_json  ← full [{time, text}]
+                                raw_text, has_timing, line_count
+
+              tracks
+              ──────
+              id (trk_…)
+              video_id  ──FK──► videos.id
+              lyrics_id ──FK──► lyrics.id
+              offset (seconds, global lyric shift)
+              status: draft | completed
+              title, artist, timestamps
+
+downloads (job queue: progress, message, video_id when done)</div>
+
+      <h3>Split storage</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>What</th>
+            <th>Where</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Video metadata</td>
+            <td>SQLite <code>videos</code> table</td>
+          </tr>
+          <tr>
+            <td>Video binary (mp4)</td>
+            <td><code>media/videos/{filename}</code> on disk</td>
+          </tr>
+          <tr>
+            <td>Lyrics meta + full lines</td>
+            <td>SQLite <code>lyrics</code> (<code>lines_json</code>, <code>raw_text</code>)</td>
+          </tr>
+          <tr>
+            <td>Match / offset / status</td>
+            <td>SQLite <code>tracks</code></td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="note">
+        <strong>Legacy:</strong> If <code>media/library.json</code> exists and the DB is empty on startup,
+        it (plus any <code>media/lyrics/*.json</code> content) is imported once and the JSON may be renamed to
+        <code>library.json.bak</code>. Live traffic uses SQLite only.
+      </div>
+    </section>
+
+    <section id="api">
+      <h2>5. Main API &amp; media paths</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Concern</th>
+            <th>How</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>List / create tracks</td>
+            <td><code>GET/POST /api/tracks</code></td>
+          </tr>
+          <tr>
+            <td>User playback bundle</td>
+            <td><code>GET /api/tracks/{id}/playback</code> → track + video URL + lines + offset</td>
+          </tr>
+          <tr>
+            <td>Lyrics content</td>
+            <td><code>GET /api/lyrics/{id}/content</code> → SQL row, parse <code>lines_json</code></td>
+          </tr>
+          <tr>
+            <td>Download MV</td>
+            <td><code>POST /api/download</code> → job → yt-dlp → file + <code>videos</code> row</td>
+          </tr>
+          <tr>
+            <td>Fetch lyrics</td>
+            <td><code>POST /api/lyrics/fetch</code> → Genius → <code>lyrics</code> row</td>
+          </tr>
+          <tr>
+            <td>Stream video</td>
+            <td><code>GET /media/videos/{filename}</code> (HTTP Range for seek)</td>
+          </tr>
+          <tr>
+            <td>UIs</td>
+            <td><code>/admin.html</code>, <code>/user.html</code> from <code>public/</code></td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>Playback retrieval</h3>
+      <div class="diagram">1. GET /api/tracks?status=completed     → SQL: tracks WHERE status='completed'
+2. GET /api/tracks/{id}/playback
+      → get_track(id)
+      → get_video(track.video_id)          # SQLite
+      → load_lyrics_content(lyrics_id)     # SQLite lines_json
+      → { video.url, lyrics.lines, offset }
+3. &lt;video src="/media/videos/dl_….mp4"&gt;   # file on disk
+4. Overlay uses lyrics.lines + offset     # client-side</div>
+
+      <h3>Example playback payload</h3>
+      <pre class="json">{
+  "track": { "id": "trk_…", "offset": 0.0, "status": "completed", "…" : "…" },
+  "video": { "url": "/media/videos/dl_….mp4", "duration": 213 },
+  "lyrics": { "lines": [{ "time": 19.51, "text": "We're no strangers to love" }] },
+  "offset": 0.0
+}</pre>
+      <p class="muted">Users receive this only when <code>status === "completed"</code> (otherwise 403).</p>
+    </section>
+
+    <section id="timing">
+      <h2>6. Lyric timing</h2>
+      <div class="diagram">Genius (usually untimed)
+        │
+        ▼
+  lines: [{ time: null, text }]
+        │
+        ├─ on create track: if all untimed → apply_even_timing(duration)
+        ├─ admin paste LRC → parse_lrc → real times in seconds
+        └─ track.offset → global shift at play time
+
+Client (public/common.js):
+  active when  video.currentTime &gt;= line.time + offset
+  → highlight active line in overlay</div>
+      <ul class="plain">
+        <li><strong>Even timing</strong> — provisional schedule from ~5s across video duration; section headers like <code>[Chorus]</code> stay untimed.</li>
+        <li><strong>LRC</strong> — admin can paste <code>[mm:ss.xx]line</code> format for real timestamps.</li>
+        <li><strong>Offset</strong> — stored on the track, not rewritten into each line; positive = lyrics later.</li>
+        <li>No automatic perfect alignment (Spec non-goal); admin adjusts.</li>
+      </ul>
+    </section>
+
+    <section id="stack">
+      <h2>7. Runtime stack</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Layer</th>
+            <th>Choice</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Server</td>
+            <td>Python 3, stdlib <code>ThreadingHTTPServer</code></td>
+          </tr>
+          <tr>
+            <td>Catalog DB</td>
+            <td>stdlib <code>sqlite3</code> → <code>media/library.db</code> (WAL)</td>
+          </tr>
+          <tr>
+            <td>MV download</td>
+            <td><code>yt-dlp</code> (required; no substitute)</td>
+          </tr>
+          <tr>
+            <td>Lyrics source</td>
+            <td>Genius.com scrape / search</td>
+          </tr>
+          <tr>
+            <td>Frontend</td>
+            <td>Plain HTML + ES modules (no React/Vue)</td>
+          </tr>
+          <tr>
+            <td>Process model</td>
+            <td>One process; downloads in background threads</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="nongoals">
+      <h2>8. Non-goals (v1)</h2>
+      <p class="muted">From <code>SPEC.md</code> — intentionally not built:</p>
+      <ul class="plain">
+        <li>Pitch scoring, mic input, vocal effects</li>
+        <li>Multi-user rooms / party mode</li>
+        <li>Cloud sync or multi-device accounts</li>
+        <li>Automatic perfect lyric timing</li>
+        <li>Native mobile apps (responsive web is enough)</li>
+        <li>Advanced video editing or paid licensing systems</li>
+      </ul>
+      <p class="muted" style="margin-top:1rem">
+        Full product requirements live in <code>SPEC.md</code>. Agent working rules live in <code>AGENTS.md</code>.
+        Quick start is in <code>README.md</code>.
+      </p>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      Karaoke System architecture overview · local documentation · open this file in a browser
+      (<code>ARCHITECTURE.html</code> at repo root).
+    </div>
+  </footer>
+</body>
+</html>
