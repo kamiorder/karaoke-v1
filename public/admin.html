@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin – Karaoke System</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header>
+    <h1>Admin</h1>
+    <nav>
+      <a href="/">Home</a>
+      <a class="active" href="/admin.html">Admin</a>
+      <a href="/user.html">User</a>
+    </nav>
+  </header>
+  <main>
+    <div class="grid grid-2">
+      <!-- Download MV -->
+      <section class="panel">
+        <h2>1. Download MV (yt-dlp)</h2>
+        <label for="dlInput">YouTube URL or search term</label>
+        <div class="row">
+          <input type="text" id="dlInput" placeholder="https://www.youtube.com/watch?v=… or song name" />
+          <button id="btnDownload" style="flex:0">Download</button>
+        </div>
+        <div class="progress" id="dlProgressBar"><span id="dlProgressFill"></span></div>
+        <p class="status" id="dlStatus">Ready.</p>
+        <h3>Downloaded MVs</h3>
+        <p class="muted" style="margin-top:0">Click an MV to select it for matching. Turn on Delete mode to multi-select for removal.</p>
+        <div class="row track-toolbar" style="margin-top:0;margin-bottom:8px">
+          <button type="button" id="btnVideoDeleteMode" class="secondary" aria-pressed="false">Delete mode: Off</button>
+          <button type="button" id="btnRemoveVideos" class="danger" disabled>Remove selected MV</button>
+        </div>
+        <ul class="list" id="videoList"></ul>
+      </section>
+
+      <!-- Fetch Lyrics -->
+      <section class="panel">
+        <h2>2. Fetch Lyrics (Genius.com)</h2>
+        <div class="row">
+          <div>
+            <label for="lyrTitle">Song title</label>
+            <input type="text" id="lyrTitle" placeholder="Song title" />
+          </div>
+          <div>
+            <label for="lyrArtist">Artist</label>
+            <input type="text" id="lyrArtist" placeholder="Artist" />
+          </div>
+        </div>
+        <label for="lyrUrl">Or Genius URL (optional)</label>
+        <input type="text" id="lyrUrl" placeholder="https://genius.com/…" />
+        <button id="btnFetchLyrics">Fetch from Genius</button>
+        <p class="status" id="lyrStatus">Ready.</p>
+        <h3>Lyrics library</h3>
+        <p class="muted" style="margin-top:0">Click lyrics to select and edit. Turn on Delete mode to multi-select for removal.</p>
+        <div class="row track-toolbar" style="margin-top:0;margin-bottom:8px">
+          <button type="button" id="btnLyricsDeleteMode" class="secondary" aria-pressed="false">Delete mode: Off</button>
+          <button type="button" id="btnRemoveLyrics" class="danger" disabled>Remove selected lyrics</button>
+        </div>
+        <ul class="list" id="lyricsList"></ul>
+      </section>
+    </div>
+
+    <!-- Edit lyrics -->
+    <section class="panel" style="margin-top:16px">
+      <div class="track-lyrics-header">
+        <div>
+          <h2>Edit selected lyrics</h2>
+          <p class="muted" id="editMeta">Select a lyrics set above.</p>
+        </div>
+        <button type="button" id="btnLibraryLyricsEditMode" class="secondary" aria-pressed="false">
+          View: Combined
+        </button>
+      </div>
+
+      <div id="libraryLyricsEditCombined">
+        <label for="editText">Lyrics text (plain lines, or LRC timed format <code>[mm:ss.xx]line</code>)</label>
+        <textarea id="editText" placeholder="Paste or edit lyrics…"></textarea>
+      </div>
+
+      <div id="libraryLyricsEditSplit" class="hidden">
+        <div class="split-lyrics-head">
+          <span class="split-col-handle" title="Drag to reorder"></span>
+          <span class="split-col-time">Timestamp</span>
+          <span class="split-col-text">Lyric line</span>
+          <span class="split-col-act">Move / del</span>
+        </div>
+        <div id="librarySplitLyricsRows" class="split-lyrics-rows"></div>
+        <button type="button" id="btnLibraryAddLyricRow" class="secondary" style="margin-top:8px">+ Add row</button>
+      </div>
+
+      <div class="row" style="margin-top:10px">
+        <button type="button" id="btnSaveLyrics" class="secondary">Save lyrics edits</button>
+      </div>
+      <p class="status" id="editStatus"></p>
+    </section>
+
+    <!-- Match & Complete -->
+    <section class="panel" style="margin-top:16px">
+      <h2>3. Match MV + Lyrics &amp; Complete</h2>
+      <div class="grid grid-2">
+        <div>
+          <p class="muted">Selected MV: <strong id="selVideo">none</strong></p>
+          <p class="muted">Selected lyrics: <strong id="selLyrics">none</strong></p>
+          <div class="row">
+            <div>
+              <label for="trkTitle">Track title</label>
+              <input type="text" id="trkTitle" />
+            </div>
+            <div>
+              <label for="trkArtist">Artist</label>
+              <input type="text" id="trkArtist" />
+            </div>
+          </div>
+          <button id="btnCreateTrack">Create draft match</button>
+          <p class="status" id="matchStatus"></p>
+          <h3>Tracks</h3>
+          <p class="muted" style="margin-top:0">Click a track to preview/edit. Turn on Delete mode to multi-select matches for removal.</p>
+          <div class="row track-toolbar" style="margin-top:0;margin-bottom:8px">
+            <button type="button" id="btnDeleteMode" class="secondary" aria-pressed="false">Delete mode: Off</button>
+            <button type="button" id="btnRemoveTrack" class="danger" disabled>Remove selected track</button>
+          </div>
+          <ul class="list" id="trackList"></ul>
+        </div>
+        <div>
+          <h3>Preview + sync</h3>
+          <p class="muted">Select a track, adjust offset, preview overlay, then mark Completed.</p>
+          <div class="player-wrap">
+            <video id="previewVideo" playsinline></video>
+            <div class="lyrics-overlay" id="previewOverlay">
+              <div class="line">Select a track to preview</div>
+            </div>
+          </div>
+          <div class="seek-row">
+            <input type="range" class="seek" id="previewSeek" min="0" max="100" step="0.1" value="0" aria-label="Timeline" />
+            <div class="seek-times">
+              <span id="previewTimeCurrent" class="time-current">0:00.000</span>
+              <span id="previewTimeRemaining" class="time-remaining">-0:00.000</span>
+            </div>
+          </div>
+          <div class="controls">
+            <label class="control-label">Vol <input type="range" id="previewVol" min="0" max="1" step="0.05" value="0.8" /></label>
+            <div class="transport">
+              <button type="button" id="btnSkipLyricBack" class="btn-skip" title="Previous lyric line" aria-label="Previous lyric line">⏮</button>
+              <button type="button" id="btnSkipLyricFwd" class="btn-skip" title="Next lyric line" aria-label="Next lyric line">⏭</button>
+              <button type="button" id="btnPrevPlayPause" class="btn-playpause" aria-label="Play">▶</button>
+            </div>
+          </div>
+          <div class="offset-row" style="margin-top:12px">
+            <label for="offsetRange" class="has-tooltip control-label">
+              Lyric offset (s): <span id="offsetVal">0.0</span>
+              <span class="tip-icon" aria-hidden="true">?</span>
+              <span class="tip-bubble" role="tooltip">
+                Shifts when lyrics appear relative to the video.
+                Positive = lyrics later; negative = lyrics earlier.
+                Use while previewing until lines match the audio.
+              </span>
+            </label>
+            <input type="range" id="offsetRange" min="-30" max="30" step="0.1" value="0" title="Lyric offset in seconds" class="offset-slider" />
+            <input type="number" id="offsetNum" step="0.1" value="0" class="offset-num" title="Lyric offset in seconds" />
+          </div>
+          <div class="row" style="margin-top:12px">
+            <button id="btnSaveOffset" class="secondary">Save offset</button>
+            <button id="btnComplete" class="ok">Mark Completed</button>
+          </div>
+          <p class="status" id="previewStatus"></p>
+        </div>
+      </div>
+
+      <!-- Shown when a track is selected — perfect lyrics against the preview -->
+      <div id="trackLyricsEdit" class="track-lyrics-edit hidden">
+        <div class="track-lyrics-header">
+          <div>
+            <h3>Perfect lyrics for selected track</h3>
+            <p class="muted" id="trackEditMeta">Select a track above to edit its lyrics.</p>
+          </div>
+          <button type="button" id="btnLyricsEditMode" class="secondary" aria-pressed="false">
+            View: Combined
+          </button>
+        </div>
+
+        <!-- Mode 1: combined LRC / plain textarea -->
+        <div id="lyricsEditCombined">
+          <label for="trackEditText">Lyrics (plain lines, or LRC timed format <code>[mm:ss.xx]line</code>)</label>
+          <textarea id="trackEditText" placeholder="Select a track to load lyrics for editing…"></textarea>
+        </div>
+
+        <!-- Mode 2: timestamp | lyric side by side -->
+        <div id="lyricsEditSplit" class="hidden">
+          <div class="split-lyrics-head">
+            <span class="split-col-handle" title="Drag to reorder"></span>
+            <span class="split-col-time">Timestamp</span>
+            <span class="split-col-text">Lyric line</span>
+            <span class="split-col-act">Move / del</span>
+          </div>
+          <div id="splitLyricsRows" class="split-lyrics-rows"></div>
+          <button type="button" id="btnAddLyricRow" class="secondary" style="margin-top:8px">+ Add row</button>
+        </div>
+
+        <div class="row" style="margin-top:10px">
+          <button type="button" id="btnSaveTrackLyrics" class="secondary">Save lyrics</button>
+        </div>
+        <p class="status" id="trackEditStatus"></p>
+      </div>
+    </section>
+
+    <!-- User-facing preview (completed only) -->
+    <section class="panel" style="margin-top:16px">
+      <h2>4. User preview (Completed tracks only)</h2>
+      <p class="muted">Exactly what users see: only Completed tracks, with overlay playback.</p>
+      <div class="grid grid-2">
+        <div>
+          <h3>Completed library</h3>
+          <div id="userPreviewCards">
+            <p class="muted">No completed tracks yet.</p>
+          </div>
+          <p class="status" id="userPreviewListStatus"></p>
+        </div>
+        <div>
+          <h3 id="userPreviewTitle">Select a completed track</h3>
+          <div class="player-wrap">
+            <video id="userPreviewVideo" playsinline></video>
+            <div class="lyrics-overlay" id="userPreviewOverlay">
+              <div class="line">User view overlay</div>
+            </div>
+          </div>
+          <div class="seek-row">
+            <input type="range" class="seek" id="userPreviewSeek" min="0" max="100" step="0.1" value="0" aria-label="Timeline" />
+            <div class="seek-times">
+              <span id="userPreviewTimeCurrent" class="time-current">0:00.000</span>
+              <span id="userPreviewTimeRemaining" class="time-remaining">-0:00.000</span>
+            </div>
+          </div>
+          <div class="controls">
+            <label class="control-label">Vol <input type="range" id="userPreviewVol" min="0" max="1" step="0.05" value="0.8" /></label>
+            <button type="button" id="btnUserPreviewPlayPause" class="btn-playpause" aria-label="Play">▶</button>
+          </div>
+          <p class="status" id="userPreviewStatus"></p>
+        </div>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="/admin.js"></script>
+</body>
+</html>

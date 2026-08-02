@@ -1,0 +1,31 @@
+# Local karaoke media library (videos, SQLite DB, lyrics cache) — never commit
+media/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+*.so
+.venv/
+venv/
+env/
+ENV/
+
+# Env / secrets
+.env
+.env.*
+
+# Logs
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor / IDE (optional local)
+.idea/
+.vscode/
+*.swp
+*.swo
+*~

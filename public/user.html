@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>User – Karaoke System</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header>
+    <h1>Karaoke Player</h1>
+    <nav>
+      <a href="/">Home</a>
+      <a href="/admin.html">Admin</a>
+      <a class="active" href="/user.html">User</a>
+    </nav>
+  </header>
+  <main>
+    <div class="grid grid-2">
+      <section class="panel">
+        <h2>Completed tracks</h2>
+        <p class="muted">Only tracks marked Completed by admin appear here.</p>
+        <div id="trackCards">
+          <p class="muted">Loading…</p>
+        </div>
+        <p class="status" id="listStatus"></p>
+      </section>
+      <section class="panel">
+        <h2 id="nowPlaying">Select a track</h2>
+        <div class="player-wrap">
+          <video id="player" playsinline></video>
+          <div class="lyrics-overlay" id="overlay">
+            <div class="line">Lyrics overlay</div>
+          </div>
+        </div>
+        <div class="seek-row">
+          <input type="range" class="seek" id="seek" min="0" max="100" step="0.1" value="0" aria-label="Timeline" />
+          <div class="seek-times">
+            <span id="timeCurrent" class="time-current">0:00.000</span>
+            <span id="timeRemaining" class="time-remaining">-0:00.000</span>
+          </div>
+        </div>
+        <div class="controls">
+          <label class="control-label">Vol <input type="range" id="volume" min="0" max="1" step="0.05" value="0.8" /></label>
+          <button type="button" id="btnPlayPause" class="btn-playpause" aria-label="Play">▶</button>
+        </div>
+        <p class="status" id="playStatus"></p>
+      </section>
+    </div>
+  </main>
+  <script type="module" src="/user.js"></script>
+</body>
+</html>
