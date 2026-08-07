@@ -25,15 +25,21 @@ VIDEOS = library.VIDEOS_DIR
 
 PORT = 8765
 
+# Client closed the connection mid-stream (seek, pause, tab close) — not a server bug.
+_CLIENT_GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
+
 
 def json_response(handler: BaseHTTPRequestHandler, status: int, payload: dict | list) -> None:
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    handler.send_response(status)
-    handler.send_header("Content-Type", "application/json; charset=utf-8")
-    handler.send_header("Content-Length", str(len(body)))
-    handler.send_header("Cache-Control", "no-store")
-    handler.end_headers()
-    handler.wfile.write(body)
+    try:
+        handler.send_response(status)
+        handler.send_header("Content-Type", "application/json; charset=utf-8")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.send_header("Cache-Control", "no-store")
+        handler.end_headers()
+        handler.wfile.write(body)
+    except _CLIENT_GONE:
+        pass
 
 
 def read_json(handler: BaseHTTPRequestHandler) -> dict:
@@ -53,14 +59,22 @@ def serve_file(handler: BaseHTTPRequestHandler, path: Path) -> None:
     ctype, _ = mimetypes.guess_type(str(path))
     if not ctype:
         ctype = "application/octet-stream"
-    data = path.read_bytes()
-    handler.send_response(200)
-    handler.send_header("Content-Type", ctype)
-    handler.send_header("Content-Length", str(len(data)))
-    # Allow video seeking
-    handler.send_header("Accept-Ranges", "bytes")
-    handler.end_headers()
-    handler.wfile.write(data)
+    size = path.stat().st_size
+    try:
+        handler.send_response(200)
+        handler.send_header("Content-Type", ctype)
+        handler.send_header("Content-Length", str(size))
+        handler.send_header("Accept-Ranges", "bytes")
+        handler.end_headers()
+        with open(path, "rb") as f:
+            while True:
+                chunk = f.read(64 * 1024)
+                if not chunk:
+                    break
+                handler.wfile.write(chunk)
+    except _CLIENT_GONE:
+        # Browser aborted download (normal for video)
+        return
 
 
 def serve_range(handler: BaseHTTPRequestHandler, path: Path) -> None:
@@ -107,8 +121,25 @@ def serve_range(handler: BaseHTTPRequestHandler, path: Path) -> None:
                     break
                 handler.wfile.write(chunk)
                 remaining -= len(chunk)
-    except Exception:
+    except _CLIENT_GONE:
+        # Client seek/cancel during stream — expected, not an error
+        return
+    except (ValueError, IndexError):
+        # Malformed Range header
         serve_file(handler, path)
+
+
+def _safe_handle(handler: BaseHTTPRequestHandler, work) -> None:
+    try:
+        work()
+    except _CLIENT_GONE:
+        return
+    except Exception as e:
+        traceback.print_exc()
+        try:
+            json_response(handler, 500, {"error": str(e)})
+        except _CLIENT_GONE:
+            pass
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -123,32 +154,16 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self) -> None:
-        try:
-            self._handle_get()
-        except Exception as e:
-            traceback.print_exc()
-            json_response(self, 500, {"error": str(e)})
+        _safe_handle(self, self._handle_get)
 
     def do_POST(self) -> None:
-        try:
-            self._handle_post()
-        except Exception as e:
-            traceback.print_exc()
-            json_response(self, 500, {"error": str(e)})
+        _safe_handle(self, self._handle_post)
 
     def do_PUT(self) -> None:
-        try:
-            self._handle_put()
-        except Exception as e:
-            traceback.print_exc()
-            json_response(self, 500, {"error": str(e)})
+        _safe_handle(self, self._handle_put)
 
     def do_DELETE(self) -> None:
-        try:
-            self._handle_delete()
-        except Exception as e:
-            traceback.print_exc()
-            json_response(self, 500, {"error": str(e)})
+        _safe_handle(self, self._handle_delete)
 
     def _handle_get(self) -> None:
         parsed = urlparse(self.path)
