@@ -6,31 +6,51 @@ The karaoke app extracts a small mono MP3 from the MV and POSTs it here with the
 
 ## Setup (Whisper PC)
 
-```bash
-# copy this folder onto the other machine, then:
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+Copy this folder onto the other machine. Commands below are **PowerShell** (Windows).
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 
 # first request downloads the model weights
-export HOST=0.0.0.0
-export PORT=8090
+$env:HOST = "0.0.0.0"
+$env:PORT = "8090"
 # optional: shared secret so other LAN devices cannot burn the GPU
-export WHISPER_TOKEN=pick-a-secret
+$env:WHISPER_TOKEN = "pick-a-secret"
 
-# optional overrides
-# export WHISPER_MODEL=large-v3    # default: large-v3 on CUDA, small on CPU
-# export WHISPER_DEVICE=cuda       # default: cuda if available, else cpu
-# export WHISPER_COMPUTE_TYPE=float16
+# recommended on an NVIDIA GPU (e.g. 4060 Ti 16GB)
+$env:WHISPER_DEVICE = "cuda"
+$env:WHISPER_MODEL = "large-v3"
+$env:WHISPER_COMPUTE_TYPE = "float16"
 
-.venv/bin/python server.py
+.\.venv\Scripts\python.exe server.py
 ```
 
-Check from the karaoke PC:
+Env vars set this way last for the current PowerShell window only. Check locally:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8090/v1/health
+# or with a token:
+Invoke-RestMethod http://127.0.0.1:8090/v1/health -Headers @{ Authorization = "Bearer pick-a-secret" }
+```
+
+From the karaoke PC (Linux):
 
 ```bash
 curl http://192.168.x.x:8090/v1/health
 # or with a token:
 curl -H "Authorization: Bearer pick-a-secret" http://192.168.x.x:8090/v1/health
+```
+
+If you run the worker on Linux instead of Windows:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+export HOST=0.0.0.0 PORT=8090
+export WHISPER_TOKEN=pick-a-secret
+export WHISPER_DEVICE=cuda WHISPER_MODEL=large-v3 WHISPER_COMPUTE_TYPE=float16
+.venv/bin/python server.py
 ```
 
 ## Karaoke PC
