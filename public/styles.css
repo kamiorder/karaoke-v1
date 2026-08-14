@@ -312,6 +312,18 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   align-items: center;
   gap: 6px;
 }
+.preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-top: 12px;
+}
+.preview-actions button {
+  flex: 0 1 auto;
+  width: auto;
+  white-space: nowrap;
+}
 .track-lyrics-edit {
   margin-top: 16px;
   padding-top: 16px;
