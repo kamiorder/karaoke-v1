@@ -137,11 +137,26 @@ class Handler(BaseHTTPRequestHandler):
             import transcribe
 
             sys.stderr.write("align: %d lyric lines, %d audio bytes\n" % (len(lyrics), len(audio)))
-            fd, tmp_path = tempfile.mkstemp(prefix="whisper-align-", suffix=".mp3")
+            if len(audio) < 1000:
+                return json_response(self, 400, {"error": f"audio too small ({len(audio)} bytes)"})
+            suffix = ".wav" if audio.startswith(b"RIFF") else ".mp3"
+            fd, tmp_path = tempfile.mkstemp(prefix="whisper-align-", suffix=suffix)
             os.close(fd)
             Path(tmp_path).write_bytes(audio)
 
             words, duration, detected = transcribe.transcribe_words(tmp_path, language=language)
+            if not words:
+                return json_response(
+                    self,
+                    422,
+                    {
+                        "error": (
+                            "Whisper decoded no speech (0 words). "
+                            "Audio may be unreadable on this PC. Karaoke now sends WAV; "
+                            "restart both sides. If you still send MP3, install ffmpeg here."
+                        )
+                    },
+                )
             result = align_lines(lyrics, words)
             info = transcribe.status()
             sys.stderr.write(
@@ -158,6 +173,7 @@ class Handler(BaseHTTPRequestHandler):
                         "device": info.get("device"),
                         "matched": result["matched"],
                         "unmatched": result["unmatched"],
+                        "method": result.get("method"),
                         "duration": duration,
                         "language": detected or language,
                         "word_count": len(words),

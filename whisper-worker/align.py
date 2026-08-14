@@ -90,6 +90,28 @@ def find_line(
     return None
 
 
+def spread_over_words(lines: list[dict], words: list[dict]) -> list[dict]:
+    """Assign singable lines evenly from first word start to last word end."""
+    if not words:
+        return lines
+    t0 = float(words[0]["start"])
+    t1 = float(words[-1].get("end") or words[-1]["start"])
+    if t1 <= t0:
+        t1 = t0 + max(len(lines), 1) * 2.0
+    singable = [
+        l
+        for l in lines
+        if not is_section_header(str(l.get("text") or "")) and tokenize(str(l.get("text") or ""))
+    ]
+    if not singable:
+        return lines
+    step = (t1 - t0) / max(len(singable), 1)
+    for i, line in enumerate(singable):
+        if line.get("time") is None:
+            line["time"] = round(t0 + i * step, 3)
+    return lines
+
+
 def interpolate_unmatched(lines: list[dict]) -> list[dict]:
     """Fill unmatched singable lines between two timed neighbors. Headers stay None."""
     n = len(lines)
@@ -160,8 +182,18 @@ def align_lines(lines: list[dict], words: list[dict]) -> dict[str, Any]:
         matched += 1
 
     interpolate_unmatched(official)
+    method = "match"
+    timed_n = sum(1 for l in official if l.get("time") is not None)
+    if timed_n == 0 and stream:
+        # Token match failed (different wording, language, etc.) — still
+        # stamp singable lines across the detected vocal span.
+        spread_over_words(official, stream)
+        method = "spread"
+        timed_n = sum(1 for l in official if l.get("time") is not None)
     return {
         "lines": official,
         "matched": matched,
         "unmatched": unmatched,
+        "method": method,
+        "timed": timed_n,
     }

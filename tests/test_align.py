@@ -120,6 +120,21 @@ class AlignTests(unittest.TestCase):
     def test_tokenize_strips_punctuation(self) -> None:
         self.assertEqual(tokenize("Don't stop!"), ["dont", "stop"])
 
+    def test_spread_when_words_do_not_match_lyrics(self) -> None:
+        lines = [
+            {"text": "[Verse 1]", "time": None},
+            {"text": "totally different wording", "time": None},
+            {"text": "also not in the audio", "time": None},
+        ]
+        words = words_from(("la", 8.0), ("la", 8.4), ("la", 20.0))
+        out = align_lines(lines, words)
+        self.assertEqual(out["method"], "spread")
+        self.assertIsNone(out["lines"][0]["time"])
+        self.assertIsNotNone(out["lines"][1]["time"])
+        self.assertIsNotNone(out["lines"][2]["time"])
+        self.assertGreaterEqual(out["lines"][1]["time"], 8.0)
+        self.assertLessEqual(out["lines"][2]["time"], 20.5)
+
 
 if __name__ == "__main__":
     unittest.main()

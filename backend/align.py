@@ -83,8 +83,8 @@ def _extract_audio(video_path: Path, dest: Path) -> None:
         "1",
         "-ar",
         "16000",
-        "-b:a",
-        "64k",
+        "-c:a",
+        "pcm_s16le",
         str(dest),
     ]
     try:
@@ -113,11 +113,11 @@ def _post_align(audio_path: Path, lines: list[dict], language: str | None = None
     while time.time() < deadline:
         with open(audio_path, "rb") as f:
             files = {
-                "audio": (audio_path.name, f, "audio/mpeg"),
-                # file part — more reliable than a form field next to a large binary
+                "audio": (audio_path.name, f, "audio/wav"),
                 "lyrics": ("lyrics.json", lyrics_bytes, "application/json"),
             }
-            data = {}
+            # Form field too so an older worker that only reads fields still works
+            data = {"lyrics": lyrics_bytes.decode("utf-8")}
             if language:
                 data["language"] = language
             try:
@@ -125,7 +125,7 @@ def _post_align(audio_path: Path, lines: list[dict], language: str | None = None
                     f"{WHISPER_URL}/v1/align",
                     headers=_auth_headers(),
                     files=files,
-                    data=data or None,
+                    data=data,
                     timeout=ALIGN_TIMEOUT,
                 )
             except requests.RequestException as e:
@@ -158,6 +158,8 @@ def _apply_times(original: list[dict], timed: list) -> list[dict]:
         t = None
         if i < n and isinstance(timed[i], dict):
             raw = timed[i].get("time")
+            if raw is None:
+                raw = timed[i].get("start")
             if raw is not None:
                 try:
                     t = round(float(raw), 3)
@@ -197,7 +199,7 @@ def _run_align(job_id: str, track_id: str) -> None:
             return
 
         library.TMP_DIR.mkdir(parents=True, exist_ok=True)
-        audio_path = library.TMP_DIR / f"{job_id}.mp3"
+        audio_path = library.TMP_DIR / f"{job_id}.wav"
 
         library.update_align_job(
             job_id,
@@ -242,13 +244,17 @@ def _run_align(job_id: str, track_id: str) -> None:
         except (TypeError, ValueError):
             unmatched_i = 0
 
+        how = meta.get("method") or "match"
         library.update_align_job(
             job_id,
             status="done",
             progress=100.0,
             matched=matched_i,
             unmatched=unmatched_i,
-            message=f"Timed {matched_i} lines ({unmatched_i} unmatched). Review preview before completing.",
+            message=(
+                f"Timed {matched_i} lines ({unmatched_i} unmatched, {how}). "
+                "Review preview before completing."
+            ),
         )
     except Exception as e:
         library.update_align_job(job_id, status="error", message=str(e)[:500])

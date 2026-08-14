@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -144,6 +145,50 @@ def load_model() -> None:
             raise RuntimeError(msg) from e
 
 
+def _transcribe_once(
+    audio_path: str, language: str | None, vad: bool
+) -> tuple[list[dict], float, str | None, Any]:
+    segments, info = _model.transcribe(
+        audio_path,
+        word_timestamps=True,
+        language=language,
+        vad_filter=vad,
+    )
+    words: list[dict] = []
+    duration = 0.0
+    for seg in segments:
+        if getattr(seg, "end", None):
+            duration = max(duration, float(seg.end))
+        seg_words = list(getattr(seg, "words", None) or [])
+        if seg_words:
+            for w in seg_words:
+                token = (getattr(w, "word", None) or "").strip()
+                if not token:
+                    continue
+                start = float(getattr(w, "start", 0.0) or 0.0)
+                end = float(getattr(w, "end", start) or start)
+                words.append({"word": token, "start": start, "end": end})
+                duration = max(duration, end)
+        else:
+            # No word timings — split the segment text across its time span
+            text = (getattr(seg, "text", None) or "").strip()
+            start = float(getattr(seg, "start", 0.0) or 0.0)
+            end = float(getattr(seg, "end", start) or start)
+            toks = [t for t in re.findall(r"[A-Za-z0-9']+", text) if t]
+            if not toks:
+                words.append({"word": "♪", "start": start, "end": max(end, start + 0.3)})
+                duration = max(duration, end)
+                continue
+            span = max(end - start, 0.05 * len(toks))
+            step = span / len(toks)
+            for i, tok in enumerate(toks):
+                t0 = start + i * step
+                words.append({"word": tok, "start": t0, "end": t0 + step})
+            duration = max(duration, end)
+    detected = getattr(info, "language", None)
+    return words, duration, detected, info
+
+
 def transcribe_words(audio_path: str, language: str | None = None) -> tuple[list[dict], float, str | None]:
     """
     Returns (words, duration_sec, detected_language).
@@ -152,26 +197,10 @@ def transcribe_words(audio_path: str, language: str | None = None) -> tuple[list
     load_model()
     assert _model is not None
     lang = (language or "").strip() or None
-    segments, info = _model.transcribe(
-        audio_path,
-        word_timestamps=True,
-        language=lang,
-        vad_filter=True,
-    )
-    words: list[dict] = []
-    duration = 0.0
-    for seg in segments:
-        if getattr(seg, "end", None):
-            duration = max(duration, float(seg.end))
-        for w in getattr(seg, "words", None) or []:
-            token = (getattr(w, "word", None) or "").strip()
-            if not token:
-                continue
-            start = float(getattr(w, "start", 0.0) or 0.0)
-            end = float(getattr(w, "end", start) or start)
-            words.append({"word": token, "start": start, "end": end})
-            duration = max(duration, end)
-    detected = getattr(info, "language", None)
+    words, duration, detected, info = _transcribe_once(audio_path, lang, vad=True)
+    if not words:
+        # VAD sometimes eats sung vocals; retry without it
+        words, duration, detected, info = _transcribe_once(audio_path, lang, vad=False)
     info_dur = getattr(info, "duration", None)
     if info_dur:
         duration = max(duration, float(info_dur))
