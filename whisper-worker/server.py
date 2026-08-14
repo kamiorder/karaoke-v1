@@ -120,26 +120,34 @@ class Handler(BaseHTTPRequestHandler):
             audio = files.get("audio")
             if not audio:
                 return json_response(self, 400, {"error": "audio file is required"})
-            raw_lyrics = fields.get("lyrics") or "[]"
+            raw_lyrics = fields.get("lyrics")
+            if raw_lyrics is None and files.get("lyrics") is not None:
+                raw_lyrics = files["lyrics"].decode("utf-8", errors="replace")
+            raw_lyrics = raw_lyrics if raw_lyrics is not None else "[]"
             try:
                 lyrics = json.loads(raw_lyrics)
             except json.JSONDecodeError:
                 return json_response(self, 400, {"error": "lyrics must be JSON"})
             if not isinstance(lyrics, list):
                 return json_response(self, 400, {"error": "lyrics must be a JSON array"})
+            if not lyrics:
+                return json_response(self, 400, {"error": "lyrics list is empty"})
             language = (fields.get("language") or "").strip() or None
 
             import transcribe
 
-            suffix = ".bin"
-            # keep a hint of type for decoders
-            fd, tmp_path = tempfile.mkstemp(prefix="whisper-align-", suffix=suffix)
+            sys.stderr.write("align: %d lyric lines, %d audio bytes\n" % (len(lyrics), len(audio)))
+            fd, tmp_path = tempfile.mkstemp(prefix="whisper-align-", suffix=".mp3")
             os.close(fd)
             Path(tmp_path).write_bytes(audio)
 
             words, duration, detected = transcribe.transcribe_words(tmp_path, language=language)
             result = align_lines(lyrics, words)
             info = transcribe.status()
+            sys.stderr.write(
+                "align done: words=%d matched=%d unmatched=%d\n"
+                % (len(words), result["matched"], result["unmatched"])
+            )
             return json_response(
                 self,
                 200,

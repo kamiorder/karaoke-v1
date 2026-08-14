@@ -109,10 +109,15 @@ def _extract_audio(video_path: Path, dest: Path) -> None:
 def _post_align(audio_path: Path, lines: list[dict], language: str | None = None) -> dict:
     deadline = time.time() + ALIGN_TIMEOUT
     last_err = "Whisper worker did not respond"
+    lyrics_bytes = json.dumps(lines, ensure_ascii=False).encode("utf-8")
     while time.time() < deadline:
         with open(audio_path, "rb") as f:
-            files = {"audio": (audio_path.name, f, "audio/mpeg")}
-            data = {"lyrics": json.dumps(lines, ensure_ascii=False)}
+            files = {
+                "audio": (audio_path.name, f, "audio/mpeg"),
+                # file part — more reliable than a form field next to a large binary
+                "lyrics": ("lyrics.json", lyrics_bytes, "application/json"),
+            }
+            data = {}
             if language:
                 data["language"] = language
             try:
@@ -120,7 +125,7 @@ def _post_align(audio_path: Path, lines: list[dict], language: str | None = None
                     f"{WHISPER_URL}/v1/align",
                     headers=_auth_headers(),
                     files=files,
-                    data=data,
+                    data=data or None,
                     timeout=ALIGN_TIMEOUT,
                 )
             except requests.RequestException as e:
@@ -212,8 +217,15 @@ def _run_align(job_id: str, track_id: str) -> None:
         )
         payload = _post_align(audio_path, content.get("lines") or [])
         timed_lines = payload.get("lines") or []
-        meta = payload.get("meta") or {}
+        meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
         applied = _apply_times(content.get("lines") or [], timed_lines)
+        new_times = sum(1 for l in applied if l.get("time") is not None)
+        if new_times == 0:
+            raise RuntimeError(
+                "Whisper returned no timestamps; existing times were left unchanged. "
+                f"(worker words={meta.get('word_count')}, matched={meta.get('matched')}, "
+                f"unmatched={meta.get('unmatched')}, lines_back={len(timed_lines)})"
+            )
         library.update_lyrics(track["lyrics_id"], lines=applied)
         library.update_track(track_id, offset=0.0)
 
