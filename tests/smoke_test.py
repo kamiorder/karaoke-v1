@@ -43,6 +43,7 @@ def main() -> None:
     print("Smoke tests…")
     code, health = req("GET", "/api/health")
     ok(code == 200 and health.get("ok"), "health")
+    ok(isinstance(health.get("whisper"), dict), "health reports whisper worker")
 
     # User list starts with only completed (may be empty)
     code, data = req("GET", "/api/tracks?status=completed")
@@ -134,6 +135,19 @@ def main() -> None:
     # Draft must NOT appear for users
     code, user_tracks = req("GET", "/api/tracks?status=completed")
     ok(all(t["id"] != track_id for t in user_tracks["tracks"]), "draft not visible to users")
+
+    # Whisper align: optional worker. Unconfigured → 503. Configured → job accepted (do not wait on GPU).
+    code, align_resp = req("POST", f"/api/tracks/{track_id}/align", {})
+    whisper = health.get("whisper") or {}
+    if not whisper.get("configured"):
+        ok(code == 503, "align rejected when WHISPER_URL is unset")
+    else:
+        ok(code == 202 and align_resp.get("job", {}).get("id"), "align job accepted")
+        job_id = align_resp["job"]["id"]
+        code, job = req("GET", f"/api/align/{job_id}")
+        ok(code == 200 and job.get("id") == job_id, "align job readable")
+    code, missing = req("GET", "/api/align/al_doesnotexist")
+    ok(code == 404, "unknown align job is 404")
 
     # Playback of draft forbidden
     code, _ = req("GET", f"/api/tracks/{track_id}/playback")

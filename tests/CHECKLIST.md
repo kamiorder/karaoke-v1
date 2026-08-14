@@ -7,6 +7,8 @@
 - [x] Fetched lyrics can be viewed and edited
 - [x] Can select one MV and one lyrics set and match them
 - [x] Can adjust basic lyric timing / offset against the video
+- [x] Can request remote Whisper auto-timing (or get a clear error if `WHISPER_URL` is unset / worker down)
+- [x] After Whisper, can still edit line times and offset; track is not auto-completed
 - [x] Can preview the MV with lyrics overlay
 - [x] Can mark a matched track as **Completed**
 - [x] Incomplete / draft tracks are not visible to the user app
@@ -21,6 +23,7 @@
 ## Constraints
 - [x] yt-dlp is used for downloads (no alternative downloader)
 - [x] Lyrics source is Genius.com (primary)
+- [x] Whisper, if used, is a remote worker (`WHISPER_URL`) — model is not loaded on the karaoke PC
 - [x] No Non-Goals features were added
 - [x] Local storage is used for MVs and lyrics after download
 
@@ -32,4 +35,5 @@ Run the server (`./run.sh`), then:
 
 ```bash
 python3 tests/smoke_test.py
+python3 tests/test_align.py
 ```

@@ -12,6 +12,7 @@ Build a karaoke system where:
 - Fetch lyrics for a song from Genius.com
 - Choose which downloaded MV matches which lyrics
 - Overlay / synchronize lyrics onto the MV
+- Optionally request **assistive** line timing from a remote Whisper worker (LAN); admin must still review and can edit
 - Mark a track as “completed” only when both MV and lyrics are ready and matched
 - Manage the library of completed tracks
 
@@ -40,6 +41,7 @@ Build a karaoke system where:
 ### 3. Admin – Match & Complete
 - UI to pair a downloaded MV with a lyrics set
 - Ability to adjust timing / sync of lyrics against the video (basic offset or simple line timing)
+- Optional: send extracted audio + official Genius lines to a **remote** Whisper worker, which returns timestamps on those same lines (text is never replaced)
 - Preview the MV with lyrics overlay
 - Mark a track as **Completed** only when:
   - An MV is selected
@@ -70,8 +72,8 @@ Build a karaoke system where:
 - Real-time vocal pitch scoring / singer scoring
 - Microphone input or vocal effects
 - Multi-user simultaneous rooms / party mode
-- Cloud sync or multi-device accounts
-- Automatic perfect lyric timing (admin must be able to adjust)
+- Cloud sync or multi-device accounts (a LAN Whisper worker is not an account system)
+- Automatic **perfect** lyric timing — remote Whisper may propose line times, but the admin must still be able to adjust and must review before Completed
 - Mobile-native apps (responsive web is enough)
 - Advanced video editing features
 - Paid song licensing systems
@@ -83,11 +85,13 @@ Build a karaoke system where:
 - Keep the stack as simple as practical (e.g. Node/Python backend + simple frontend)
 - MVs and lyrics must live on local disk after download
 - Only Completed tracks are exposed to the user-facing app
+- If Whisper alignment is used, the model is **not** hosted on the karaoke PC; it is called via a configured LAN URL (`WHISPER_URL`). Karaoke sends extracted audio, never the full MV.
 
 ## Success Criteria
 - Admin can download an MV via `yt-dlp` from a YouTube URL
 - Admin can fetch lyrics from Genius for a song
 - Admin can match an MV with lyrics and mark the track as Completed
+- Admin can request remote Whisper line timing, then preview and edit before Completed
 - Admin can preview lyrics overlaid on the MV
 - User app shows only Completed tracks
 - User can select a completed track and play the MV with synchronized lyric overlay
@@ -95,7 +99,7 @@ Build a karaoke system where:
 
 ## Definition of Done
 - All Core Requirements above are implemented and working end-to-end
-- A full flow is possible: Download MV → Fetch lyrics → Match → Complete → User plays with overlay
+- A full flow is possible: Download MV → Fetch lyrics → Match → (optional Whisper auto-time) → review/adjust → Complete → User plays with overlay
 - No Non-Goals features have been added
 - Code remains reasonably simple and documented enough for future changes
 

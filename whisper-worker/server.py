@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""LAN Whisper alignment worker. Run this on the machine that has the model."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import tempfile
+import threading
+import traceback
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from align import align_lines
+
+PORT = int(os.environ.get("PORT") or os.environ.get("WHISPER_PORT") or "8090")
+HOST = os.environ.get("HOST") or os.environ.get("WHISPER_HOST") or "0.0.0.0"
+TOKEN = (os.environ.get("WHISPER_TOKEN") or "").strip()
+
+_busy = threading.Lock()
+
+
+def json_response(handler: BaseHTTPRequestHandler, status: int, payload: dict) -> None:
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    handler.send_response(status)
+    handler.send_header("Content-Type", "application/json; charset=utf-8")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.send_header("Cache-Control", "no-store")
+    handler.end_headers()
+    handler.wfile.write(body)
+
+
+def _authorized(handler: BaseHTTPRequestHandler) -> bool:
+    if not TOKEN:
+        return True
+    got = handler.headers.get("Authorization") or ""
+    return got == f"Bearer {TOKEN}"
+
+
+def parse_multipart(handler: BaseHTTPRequestHandler) -> tuple[dict[str, str], dict[str, bytes]]:
+    ctype = handler.headers.get("Content-Type") or ""
+    m = re.search(r"boundary=([^;]+)", ctype, re.I)
+    if "multipart/form-data" not in ctype.lower() or not m:
+        raise ValueError("expected multipart/form-data")
+    boundary = m.group(1).strip().strip('"')
+    length = int(handler.headers.get("Content-Length") or 0)
+    if length <= 0:
+        raise ValueError("empty body")
+    # 80 MB cap — extracted karaoke audio is a few MB
+    if length > 80 * 1024 * 1024:
+        raise ValueError("upload too large")
+    body = handler.rfile.read(length)
+    raw_parts = body.split(b"--" + boundary.encode("ascii", errors="ignore"))
+    fields: dict[str, str] = {}
+    files: dict[str, bytes] = {}
+    for part in raw_parts:
+        if not part or part in (b"--", b"--\r\n", b"\r\n"):
+            continue
+        if part.startswith(b"--"):
+            continue
+        if part.startswith(b"\r\n"):
+            part = part[2:]
+        header_blob, sep, content = part.partition(b"\r\n\r\n")
+        if not sep:
+            continue
+        if content.endswith(b"\r\n"):
+            content = content[:-2]
+        headers = header_blob.decode("utf-8", errors="replace")
+        name_m = re.search(r'name="([^"]+)"', headers)
+        if not name_m:
+            continue
+        name = name_m.group(1)
+        if re.search(r'filename="', headers):
+            files[name] = content
+        else:
+            fields[name] = content.decode("utf-8", errors="replace")
+    return fields, files
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt: str, *args) -> None:
+        sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
+
+    def do_GET(self) -> None:
+        if self.path.split("?", 1)[0] != "/v1/health":
+            return json_response(self, 404, {"error": "not found"})
+        if not _authorized(self):
+            return json_response(self, 401, {"error": "unauthorized"})
+        try:
+            import transcribe
+        except Exception as e:
+            return json_response(self, 200, {"ok": True, "status": "error", "error": str(e)})
+        info = transcribe.status()
+        return json_response(
+            self,
+            200,
+            {
+                "ok": info.get("status") != "error",
+                "status": info.get("status"),
+                "model": info.get("model"),
+                "device": info.get("device"),
+                "error": info.get("error"),
+            },
+        )
+
+    def do_POST(self) -> None:
+        if self.path.split("?", 1)[0] != "/v1/align":
+            return json_response(self, 404, {"error": "not found"})
+        if not _authorized(self):
+            return json_response(self, 401, {"error": "unauthorized"})
+        if not _busy.acquire(blocking=False):
+            return json_response(self, 429, {"error": "worker busy"})
+        tmp_path = None
+        try:
+            fields, files = parse_multipart(self)
+            audio = files.get("audio")
+            if not audio:
+                return json_response(self, 400, {"error": "audio file is required"})
+            raw_lyrics = fields.get("lyrics") or "[]"
+            try:
+                lyrics = json.loads(raw_lyrics)
+            except json.JSONDecodeError:
+                return json_response(self, 400, {"error": "lyrics must be JSON"})
+            if not isinstance(lyrics, list):
+                return json_response(self, 400, {"error": "lyrics must be a JSON array"})
+            language = (fields.get("language") or "").strip() or None
+
+            import transcribe
+
+            suffix = ".bin"
+            # keep a hint of type for decoders
+            fd, tmp_path = tempfile.mkstemp(prefix="whisper-align-", suffix=suffix)
+            os.close(fd)
+            Path(tmp_path).write_bytes(audio)
+
+            words, duration, detected = transcribe.transcribe_words(tmp_path, language=language)
+            result = align_lines(lyrics, words)
+            info = transcribe.status()
+            return json_response(
+                self,
+                200,
+                {
+                    "lines": result["lines"],
+                    "meta": {
+                        "model": info.get("model"),
+                        "device": info.get("device"),
+                        "matched": result["matched"],
+                        "unmatched": result["unmatched"],
+                        "duration": duration,
+                        "language": detected or language,
+                        "word_count": len(words),
+                    },
+                },
+            )
+        except ValueError as e:
+            return json_response(self, 400, {"error": str(e)})
+        except Exception as e:
+            traceback.print_exc()
+            return json_response(self, 500, {"error": str(e)[:500]})
+        finally:
+            _busy.release()
+            if tmp_path:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+
+
+def _preload() -> None:
+    try:
+        import transcribe
+
+        transcribe.load_model()
+        sys.stderr.write("Whisper model ready: %s\n" % transcribe.status())
+    except Exception:
+        traceback.print_exc()
+        sys.stderr.write("Model preload failed — /v1/align will retry on demand.\n")
+
+
+def main() -> None:
+    threading.Thread(target=_preload, daemon=True).start()
+    server = ThreadingHTTPServer((HOST, PORT), Handler)
+    print(f"Whisper worker listening on http://{HOST}:{PORT}")
+    print("  GET  /v1/health")
+    print("  POST /v1/align   multipart: audio + lyrics JSON")
+    if TOKEN:
+        print("  Auth: Bearer token required")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nShutting down.")
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

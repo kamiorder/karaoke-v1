@@ -1,0 +1,2 @@
+# Install only on the Whisper machine — not on the karaoke PC.
+faster-whisper>=1.0.0

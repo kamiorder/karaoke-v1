@@ -31,6 +31,8 @@ const state = {
   /** "combined" = single LRC textarea; "split" = time | text rows */
   libraryLyricsEditMode: "combined",
   trackLyricsEditMode: "combined",
+  alignTimer: null,
+  whisper: null,
 };
 
 /** Editor configs for library (step 2) and track (step 3) panels */
@@ -1055,6 +1057,7 @@ async function selectTrack(trackId) {
       renderOverlay(overlay, state.previewLines, idx);
     };
     setStatus("previewStatus", `Previewing draft/track (${track.status}) — edit lyrics below to perfect timing/text`);
+    await resumeAlignJob(trackId);
   } catch (e) {
     setStatus("previewStatus", e.message, true);
     $("trackLyricsEdit").classList.add("hidden");
@@ -1125,6 +1128,111 @@ bindSeekTimeline(
   $("previewTimeCurrent"),
   $("previewTimeRemaining")
 );
+
+function stopAlignPoll() {
+  if (state.alignTimer) {
+    clearInterval(state.alignTimer);
+    state.alignTimer = null;
+  }
+}
+
+function setAlignProgress(pct) {
+  const fill = $("alignProgressFill");
+  if (fill) fill.style.width = `${Math.max(0, Math.min(100, pct || 0))}%`;
+}
+
+function alignBusy(busy) {
+  const btn = $("btnAutoTime");
+  if (btn) btn.disabled = !!busy;
+}
+
+async function reloadPreviewAfterAlign() {
+  if (!state.selectedTrackId) return;
+  const track = state.tracks.find((t) => t.id === state.selectedTrackId);
+  if (!track) return;
+  setOffset(0);
+  const content = await loadTrackLyricsEditor(track.lyrics_id);
+  applyPreviewLines((content && content.lines) || []);
+  await refreshTracks();
+  await refreshLyrics();
+}
+
+function applyAlignJob(job) {
+  if (!job) return job;
+  setAlignProgress(job.progress || 0);
+  const active = job.status === "queued" || job.status === "extracting" || job.status === "aligning";
+  alignBusy(active);
+  if (job.status === "done") {
+    setStatus("previewStatus", job.message || "Whisper timing applied. Review preview before completing.", false, true);
+  } else if (job.status === "error") {
+    setStatus("previewStatus", job.message || "Whisper alignment failed", true);
+  } else {
+    setStatus("previewStatus", `${job.status}: ${job.message || ""}`);
+  }
+  return job;
+}
+
+function pollAlign(jobId) {
+  stopAlignPoll();
+  state.alignTimer = setInterval(async () => {
+    try {
+      const job = await api(`/api/align/${jobId}`);
+      applyAlignJob(job);
+      if (job.status === "done") {
+        stopAlignPoll();
+        await reloadPreviewAfterAlign();
+      } else if (job.status === "error") {
+        stopAlignPoll();
+      }
+    } catch (e) {
+      stopAlignPoll();
+      alignBusy(false);
+      setStatus("previewStatus", e.message, true);
+    }
+  }, 1000);
+}
+
+async function resumeAlignJob(trackId) {
+  stopAlignPoll();
+  setAlignProgress(0);
+  try {
+    const job = await api(`/api/tracks/${trackId}/align`);
+    applyAlignJob(job);
+    if (job.status === "queued" || job.status === "extracting" || job.status === "aligning") {
+      pollAlign(job.id);
+    }
+  } catch (e) {
+    // 404 = this track has never been auto-timed
+    if (e.status !== 404) setStatus("previewStatus", e.message, true);
+    alignBusy(false);
+  }
+}
+
+$("btnAutoTime").addEventListener("click", async () => {
+  if (!state.selectedTrackId) {
+    setStatus("previewStatus", "Select a track first.", true);
+    return;
+  }
+  if (state.whisper && state.whisper.configured === false) {
+    setStatus(
+      "previewStatus",
+      "WHISPER_URL is not set. Start the worker on the other PC and export WHISPER_URL.",
+      true
+    );
+    return;
+  }
+  alignBusy(true);
+  setAlignProgress(0);
+  setStatus("previewStatus", "Starting Whisper alignment…");
+  try {
+    const data = await api(`/api/tracks/${state.selectedTrackId}/align`, { method: "POST", body: {} });
+    applyAlignJob(data.job);
+    if (data.job && data.job.id) pollAlign(data.job.id);
+  } catch (e) {
+    alignBusy(false);
+    setStatus("previewStatus", e.message, true);
+  }
+});
 
 $("btnSaveOffset").addEventListener("click", async () => {
   if (!state.selectedTrackId) {
@@ -1303,6 +1411,14 @@ function setStatus(id, msg, isError = false, isOk = false) {
 // Init
 (async function init() {
   try {
+    const health = await api("/api/health");
+    state.whisper = health.whisper || null;
+    const btn = $("btnAutoTime");
+    if (btn && state.whisper && state.whisper.configured === false) {
+      btn.title = "WHISPER_URL is not set on the karaoke server";
+    } else if (btn && state.whisper && state.whisper.reachable === false) {
+      btn.title = "Whisper worker is configured but not reachable right now";
+    }
     await refreshVideos();
     await refreshLyrics();
     await refreshTracks();

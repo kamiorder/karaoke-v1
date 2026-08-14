@@ -1,0 +1,249 @@
+"""Call a remote LAN Whisper worker to time official Genius lyrics."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+import requests
+
+import library
+
+WHISPER_URL = (os.environ.get("WHISPER_URL") or "").strip().rstrip("/")
+WHISPER_TOKEN = (os.environ.get("WHISPER_TOKEN") or "").strip()
+ALIGN_TIMEOUT = int(os.environ.get("WHISPER_TIMEOUT") or 900)  # 15 min
+
+
+def worker_configured() -> bool:
+    return bool(WHISPER_URL)
+
+
+def _auth_headers() -> dict[str, str]:
+    if not WHISPER_TOKEN:
+        return {}
+    return {"Authorization": f"Bearer {WHISPER_TOKEN}"}
+
+
+def probe_worker() -> dict:
+    if not WHISPER_URL:
+        return {"configured": False, "reachable": False, "url": ""}
+    try:
+        r = requests.get(f"{WHISPER_URL}/v1/health", headers=_auth_headers(), timeout=1.5)
+        if not r.ok:
+            return {
+                "configured": True,
+                "reachable": False,
+                "url": WHISPER_URL,
+                "error": f"HTTP {r.status_code}",
+            }
+        data = r.json() if r.content else {}
+        return {
+            "configured": True,
+            "reachable": True,
+            "url": WHISPER_URL,
+            "model": data.get("model"),
+            "device": data.get("device"),
+            "status": data.get("status"),
+        }
+    except Exception as e:
+        return {
+            "configured": True,
+            "reachable": False,
+            "url": WHISPER_URL,
+            "error": str(e)[:200],
+        }
+
+
+def start_align(job_id: str, track_id: str) -> None:
+    t = threading.Thread(target=_run_align, args=(job_id, track_id), daemon=True)
+    t.start()
+
+
+def _resolve_ffmpeg() -> str:
+    path = shutil.which("ffmpeg")
+    if path:
+        return path
+    return "ffmpeg"
+
+
+def _extract_audio(video_path: Path, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        _resolve_ffmpeg(),
+        "-y",
+        "-i",
+        str(video_path),
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        "16000",
+        "-b:a",
+        "64k",
+        str(dest),
+    ]
+    try:
+        proc = subprocess.run(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=180,
+        )
+    except FileNotFoundError as e:
+        raise RuntimeError(
+            "ffmpeg not found. Install ffmpeg on this PC to extract audio for Whisper."
+        ) from e
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError("ffmpeg timed out extracting audio") from e
+    if proc.returncode != 0:
+        tail = (proc.stdout or "")[-400:]
+        raise RuntimeError(f"ffmpeg failed (exit {proc.returncode}): {tail}")
+
+
+def _post_align(audio_path: Path, lines: list[dict], language: str | None = None) -> dict:
+    deadline = time.time() + ALIGN_TIMEOUT
+    last_err = "Whisper worker did not respond"
+    while time.time() < deadline:
+        with open(audio_path, "rb") as f:
+            files = {"audio": (audio_path.name, f, "audio/mpeg")}
+            data = {"lyrics": json.dumps(lines, ensure_ascii=False)}
+            if language:
+                data["language"] = language
+            try:
+                r = requests.post(
+                    f"{WHISPER_URL}/v1/align",
+                    headers=_auth_headers(),
+                    files=files,
+                    data=data,
+                    timeout=ALIGN_TIMEOUT,
+                )
+            except requests.RequestException as e:
+                last_err = str(e)
+                time.sleep(3)
+                continue
+        if r.status_code == 429:
+            last_err = "worker busy"
+            time.sleep(5)
+            continue
+        if not r.ok:
+            try:
+                err = (r.json() or {}).get("error") or r.text
+            except Exception:
+                err = r.text
+            raise RuntimeError(f"Whisper worker error ({r.status_code}): {str(err)[:400]}")
+        payload = r.json()
+        if not isinstance(payload, dict):
+            raise RuntimeError("Whisper worker returned invalid JSON")
+        return payload
+    raise RuntimeError(f"Whisper worker unavailable: {last_err}")
+
+
+def _apply_times(original: list[dict], timed: list) -> list[dict]:
+    """Keep official Genius text; copy times by index."""
+    out: list[dict] = []
+    n = len(timed) if isinstance(timed, list) else 0
+    for i, line in enumerate(original):
+        text = line.get("text", "") if isinstance(line, dict) else str(line)
+        t = None
+        if i < n and isinstance(timed[i], dict):
+            raw = timed[i].get("time")
+            if raw is not None:
+                try:
+                    t = round(float(raw), 3)
+                except (TypeError, ValueError):
+                    t = None
+        out.append({"time": t, "text": text})
+    return out
+
+
+def _run_align(job_id: str, track_id: str) -> None:
+    audio_path: Path | None = None
+    try:
+        if not WHISPER_URL:
+            library.update_align_job(
+                job_id,
+                status="error",
+                message="WHISPER_URL is not set. Point it at the LAN worker.",
+            )
+            return
+
+        track = library.get_track(track_id)
+        if not track:
+            library.update_align_job(job_id, status="error", message="track not found")
+            return
+        video = library.get_video(track["video_id"])
+        content = library.load_lyrics_content(track["lyrics_id"])
+        if not video or not content:
+            library.update_align_job(
+                job_id, status="error", message="track missing video or lyrics"
+            )
+            return
+
+        filename = Path(video.get("filename") or "").name
+        video_path = library.VIDEOS_DIR / filename
+        if not filename or not video_path.is_file():
+            library.update_align_job(job_id, status="error", message="video file not found")
+            return
+
+        library.TMP_DIR.mkdir(parents=True, exist_ok=True)
+        audio_path = library.TMP_DIR / f"{job_id}.mp3"
+
+        library.update_align_job(
+            job_id,
+            status="extracting",
+            progress=10.0,
+            message="Extracting audio with ffmpeg…",
+        )
+        _extract_audio(video_path, audio_path)
+        if not audio_path.is_file() or audio_path.stat().st_size <= 0:
+            raise RuntimeError("ffmpeg produced an empty audio file")
+
+        library.update_align_job(
+            job_id,
+            status="aligning",
+            progress=40.0,
+            message="Sending audio to Whisper worker (this can take a few minutes)…",
+        )
+        payload = _post_align(audio_path, content.get("lines") or [])
+        timed_lines = payload.get("lines") or []
+        meta = payload.get("meta") or {}
+        applied = _apply_times(content.get("lines") or [], timed_lines)
+        library.update_lyrics(track["lyrics_id"], lines=applied)
+        library.update_track(track_id, offset=0.0)
+
+        matched = meta.get("matched")
+        unmatched = meta.get("unmatched")
+        try:
+            matched_i = int(matched) if matched is not None else sum(
+                1 for l in applied if l.get("time") is not None
+            )
+        except (TypeError, ValueError):
+            matched_i = 0
+        try:
+            unmatched_i = int(unmatched) if unmatched is not None else 0
+        except (TypeError, ValueError):
+            unmatched_i = 0
+
+        library.update_align_job(
+            job_id,
+            status="done",
+            progress=100.0,
+            matched=matched_i,
+            unmatched=unmatched_i,
+            message=f"Timed {matched_i} lines ({unmatched_i} unmatched). Review preview before completing.",
+        )
+    except Exception as e:
+        library.update_align_job(job_id, status="error", message=str(e)[:500])
+    finally:
+        if audio_path is not None:
+            try:
+                if audio_path.is_file():
+                    audio_path.unlink()
+            except OSError:
+                pass

@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import library
+from align import probe_worker, start_align, worker_configured
 from download import start_download
 from lyrics import GeniusError, apply_even_timing, fetch_lyrics, lines_from_plain_text, parse_lrc
 
@@ -171,7 +172,7 @@ class Handler(BaseHTTPRequestHandler):
         qs = parse_qs(parsed.query)
 
         if path == "/api/health":
-            return json_response(self, 200, {"ok": True})
+            return json_response(self, 200, {"ok": True, "whisper": probe_worker()})
 
         if path == "/api/videos":
             return json_response(self, 200, {"videos": library.list_videos()})
@@ -216,10 +217,25 @@ class Handler(BaseHTTPRequestHandler):
             if rest.endswith("/playback"):
                 track_id = rest[: -len("/playback")]
                 return self._playback_payload(track_id)
+            if rest.endswith("/align"):
+                track_id = rest[: -len("/align")].strip("/")
+                if not track_id or not library.get_track(track_id):
+                    return json_response(self, 404, {"error": "track not found"})
+                job = library.latest_align_job(track_id)
+                if not job:
+                    return json_response(self, 404, {"error": "no align job for track"})
+                return json_response(self, 200, job)
             track = library.get_track(rest)
             if not track:
                 return json_response(self, 404, {"error": "track not found"})
             return json_response(self, 200, track)
+
+        if path.startswith("/api/align/"):
+            job_id = path[len("/api/align/") :].strip("/")
+            job = library.get_align_job(job_id)
+            if not job:
+                return json_response(self, 404, {"error": "align job not found"})
+            return json_response(self, 200, job)
 
         if path == "/api/downloads":
             return json_response(self, 200, {"downloads": library.list_download_jobs()})
@@ -312,6 +328,28 @@ class Handler(BaseHTTPRequestHandler):
                 raw_text=result["raw_text"],
             )
             return json_response(self, 201, {"lyrics": meta, "preview_lines": result["lines"][:20]})
+
+        if path.startswith("/api/tracks/") and path.endswith("/align"):
+            track_id = path[len("/api/tracks/") : -len("/align")].strip("/")
+            if not track_id or "/" in track_id:
+                return json_response(self, 400, {"error": "invalid track id"})
+            track = library.get_track(track_id)
+            if not track:
+                return json_response(self, 404, {"error": "track not found"})
+            if not worker_configured():
+                return json_response(
+                    self,
+                    503,
+                    {
+                        "error": "WHISPER_URL is not set. Start the worker on the other PC and export WHISPER_URL."
+                    },
+                )
+            active = library.active_align_job(track_id)
+            if active:
+                return json_response(self, 202, {"job": active})
+            job = library.add_align_job(track_id)
+            start_align(job["id"], track_id)
+            return json_response(self, 202, {"job": job})
 
         if path == "/api/tracks":
             video_id = (body.get("video_id") or "").strip()

@@ -255,6 +255,7 @@
         Local-first web app: one Python process serves the API, static Admin/User UIs, and video files.
         Catalog lives in SQLite; music-video binaries stay on disk. Admin builds completed tracks;
         users only play those with a synchronized lyric overlay.
+        Optional line timing is proposed by a <strong>LAN Whisper worker</strong> on another PC.
       </p>
       <nav class="toc" aria-label="Table of contents">
         <a href="#overview">Overview</a>
@@ -281,8 +282,8 @@
 │  ┌──────────────────┐    ┌──────────────────┐               │
 │  │ admin.html / js  │    │ user.html / js   │               │
 │  │ Download, lyrics │    │ Completed only   │               │
-│  │ Match, offset,   │    │ Play + overlay   │               │
-│  │ Complete         │    │                  │               │
+│  │ Match, Whisper,  │    │ Play + overlay   │               │
+│  │ offset, Complete │    │                  │               │
 │  └────────┬─────────┘    └────────┬─────────┘               │
 │           │  fetch /api/*         │                          │
 │           │  &lt;video src=/media/…&gt; │                          │
@@ -304,11 +305,15 @@
 │ yt-dlp jobs   │ │ Genius fetch  │ │ SQLite CRUD + migration  │
 │ → .mp4 on disk│ │ LRC / timing  │ │ media/library.db         │
 └───────────────┘ └───────────────┘ └──────────────────────────┘
-        │                                      │
-        ▼                                      ▼
- media/videos/*.mp4              media/library.db
-                                 (videos, lyrics+lines,
-                                  tracks, downloads)</div>
+        │                 │                  │
+        ▼                 ▼                  ▼
+ media/videos/*.mp4   backend/align.py   media/library.db
+                      ffmpeg → MP3       (+ align_jobs)
+                      POST LAN worker
+                             │
+                             ▼
+                   whisper-worker :8090
+                   (other PC; model stays there)</div>
     </section>
 
     <section id="roles">
@@ -321,8 +326,8 @@
             <li>Fetch lyrics from Genius.com</li>
             <li>Create draft track (video + lyrics)</li>
             <li>If untimed → even spacing applied</li>
-            <li>Adjust offset / edit LRC or text</li>
-            <li>Mark track <strong>completed</strong></li>
+            <li>Optional: Auto-time with remote Whisper</li>
+            <li>Adjust leftover lines / offset, then mark <strong>completed</strong></li>
           </ol>
         </div>
         <div class="card">
@@ -342,7 +347,9 @@
         <span class="arrow">→</span>
         <span class="pill">Match track</span>
         <span class="arrow">→</span>
-        <span class="pill">Sync (offset / LRC)</span>
+        <span class="pill">Whisper auto-time (optional)</span>
+        <span class="arrow">→</span>
+        <span class="pill">Review / offset / LRC</span>
         <span class="arrow">→</span>
         <span class="pill">Complete</span>
         <span class="arrow">→</span>
@@ -377,8 +384,16 @@
             <td>Genius scrape, LRC parse, even timing</td>
           </tr>
           <tr>
+            <td><code>backend/align.py</code></td>
+            <td>ffmpeg extract + HTTP client for the LAN Whisper worker</td>
+          </tr>
+          <tr>
             <td><code>backend/library.py</code></td>
             <td>SQLite schema, CRUD, legacy JSON import</td>
+          </tr>
+          <tr>
+            <td><code>whisper-worker/</code></td>
+            <td>Optional service copied to the other PC (faster-whisper)</td>
           </tr>
           <tr>
             <td><code>public/</code></td>
@@ -408,7 +423,7 @@
       <h2>4. Data model (SQLite)</h2>
       <p class="muted">
         Source of truth: <code>media/library.db</code>.
-        String IDs use prefixes: <code>vid_</code>, <code>lyr_</code>, <code>trk_</code>, <code>dl_</code>.
+        String IDs use prefixes: <code>vid_</code>, <code>lyr_</code>, <code>trk_</code>, <code>dl_</code>, <code>al_</code>.
         Tracks are the match records that join a video to a lyrics set.
       </p>
       <div class="diagram" role="img" aria-label="Entity relationship diagram">videos                          lyrics
@@ -427,7 +442,10 @@ source_url, created_at          lines_json  ← full [{time, text}]
               status: draft | completed
               title, artist, timestamps
 
-downloads (job queue: progress, message, video_id when done)</div>
+downloads (job queue: progress, message, video_id when done)
+
+align_jobs (queued / extracting / aligning / done / error;
+            matched / unmatched counts; track_id)</div>
 
       <h3>Split storage</h3>
       <table>
@@ -453,6 +471,14 @@ downloads (job queue: progress, message, video_id when done)</div>
           <tr>
             <td>Match / offset / status</td>
             <td>SQLite <code>tracks</code></td>
+          </tr>
+          <tr>
+            <td>Whisper align jobs</td>
+            <td>SQLite <code>align_jobs</code></td>
+          </tr>
+          <tr>
+            <td>Temp extracted audio</td>
+            <td><code>media/tmp/</code> (deleted when the job finishes)</td>
           </tr>
         </tbody>
       </table>
@@ -489,6 +515,10 @@ downloads (job queue: progress, message, video_id when done)</div>
           <tr>
             <td>Download MV</td>
             <td><code>POST /api/download</code> → job → yt-dlp → file + <code>videos</code> row</td>
+          </tr>
+          <tr>
+            <td>Whisper auto-time</td>
+            <td><code>POST /api/tracks/{id}/align</code> → job → ffmpeg → LAN worker → update lyrics times</td>
           </tr>
           <tr>
             <td>Fetch lyrics</td>
@@ -533,17 +563,19 @@ downloads (job queue: progress, message, video_id when done)</div>
   lines: [{ time: null, text }]
         │
         ├─ on create track: if all untimed → apply_even_timing(duration)
+        ├─ Auto-time: ffmpeg audio → LAN whisper-worker → line times (text kept)
         ├─ admin paste LRC → parse_lrc → real times in seconds
-        └─ track.offset → global shift at play time
+        └─ track.offset → global shift at play time (reset to 0 after Whisper)
 
 Client (public/common.js):
   active when  video.currentTime &gt;= line.time + offset
   → highlight active line in overlay</div>
       <ul class="plain">
         <li><strong>Even timing</strong> — provisional schedule from ~5s across video duration; section headers like <code>[Chorus]</code> stay untimed.</li>
+        <li><strong>Remote Whisper</strong> — optional first pass. Official Genius text is kept; only <code>time</code> is written. Worker is configured with <code>WHISPER_URL</code>.</li>
         <li><strong>LRC</strong> — admin can paste <code>[mm:ss.xx]line</code> format for real timestamps.</li>
         <li><strong>Offset</strong> — stored on the track, not rewritten into each line; positive = lyrics later.</li>
-        <li>No automatic perfect alignment (Spec non-goal); admin adjusts.</li>
+        <li>Whisper is assistive, not perfect; admin still reviews and can edit before Completed.</li>
       </ul>
     </section>
 
@@ -579,7 +611,11 @@ Client (public/common.js):
           </tr>
           <tr>
             <td>Process model</td>
-            <td>One process; downloads in background threads</td>
+            <td>One process; downloads and align jobs in background threads</td>
+          </tr>
+          <tr>
+            <td>Whisper</td>
+            <td>Not on this PC. Optional <code>whisper-worker</code> on the LAN.</td>
           </tr>
         </tbody>
       </table>
@@ -591,8 +627,8 @@ Client (public/common.js):
       <ul class="plain">
         <li>Pitch scoring, mic input, vocal effects</li>
         <li>Multi-user rooms / party mode</li>
-        <li>Cloud sync or multi-device accounts</li>
-        <li>Automatic perfect lyric timing</li>
+        <li>Cloud sync or multi-device accounts (a LAN worker is not an account system)</li>
+        <li>Automatic <em>perfect</em> lyric timing (Whisper is a helper; admin must adjust)</li>
         <li>Native mobile apps (responsive web is enough)</li>
         <li>Advanced video editing or paid licensing systems</li>
       </ul>

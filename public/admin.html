@@ -126,7 +126,7 @@
         </div>
         <div>
           <h3>Preview + sync</h3>
-          <p class="muted">Select a track, adjust offset, preview overlay, then mark Completed.</p>
+          <p class="muted">Select a track, optionally auto-time with Whisper, preview overlay, then mark Completed.</p>
           <div class="player-wrap">
             <video id="previewVideo" playsinline></video>
             <div class="lyrics-overlay" id="previewOverlay">
@@ -162,9 +162,13 @@
             <input type="number" id="offsetNum" step="0.1" value="0" class="offset-num" title="Lyric offset in seconds" />
           </div>
           <div class="row" style="margin-top:12px">
+            <button type="button" id="btnAutoTime" class="secondary" title="Send extracted audio to the LAN Whisper worker and stamp times onto these Genius lines">
+              Auto-time with Whisper
+            </button>
             <button id="btnSaveOffset" class="secondary">Save offset</button>
             <button id="btnComplete" class="ok">Mark Completed</button>
           </div>
+          <div class="progress" id="alignProgressBar" style="margin-top:8px"><span id="alignProgressFill"></span></div>
           <p class="status" id="previewStatus"></p>
         </div>
       </div>

@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 MEDIA_DIR = ROOT / "media"
 VIDEOS_DIR = MEDIA_DIR / "videos"
 LYRICS_DIR = MEDIA_DIR / "lyrics"
+TMP_DIR = MEDIA_DIR / "tmp"
 LIBRARY_PATH = MEDIA_DIR / "library.json"  # legacy JSON (migration source only)
 DB_PATH = MEDIA_DIR / "library.db"
 
@@ -93,10 +94,24 @@ def _init_schema(conn: sqlite3.Connection) -> None:
             updated_at REAL NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS align_jobs (
+            id TEXT PRIMARY KEY,
+            track_id TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'queued',
+            progress REAL NOT NULL DEFAULT 0,
+            message TEXT NOT NULL DEFAULT '',
+            matched INTEGER,
+            unmatched INTEGER,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL
+        );
+
         CREATE INDEX IF NOT EXISTS idx_tracks_status ON tracks(status);
         CREATE INDEX IF NOT EXISTS idx_tracks_video ON tracks(video_id);
         CREATE INDEX IF NOT EXISTS idx_tracks_lyrics ON tracks(lyrics_id);
         CREATE INDEX IF NOT EXISTS idx_downloads_status ON downloads(status);
+        CREATE INDEX IF NOT EXISTS idx_align_jobs_track ON align_jobs(track_id);
+        CREATE INDEX IF NOT EXISTS idx_align_jobs_status ON align_jobs(status);
 
         CREATE TABLE IF NOT EXISTS meta (
             key TEXT PRIMARY KEY,
@@ -279,6 +294,7 @@ def ensure_dirs() -> None:
     """Create media dirs, open DB, init schema, migrate JSON once if DB empty."""
     VIDEOS_DIR.mkdir(parents=True, exist_ok=True)
     LYRICS_DIR.mkdir(parents=True, exist_ok=True)
+    TMP_DIR.mkdir(parents=True, exist_ok=True)
     MEDIA_DIR.mkdir(parents=True, exist_ok=True)
     with _lock:
         conn = _connect()
@@ -405,6 +421,11 @@ def delete_video(video_id: str) -> dict | None:
         ).fetchall()
         removed_tracks = [r["id"] for r in track_rows]
         with conn:
+            if removed_tracks:
+                conn.executemany(
+                    "DELETE FROM align_jobs WHERE track_id = ?",
+                    [(tid,) for tid in removed_tracks],
+                )
             conn.execute("DELETE FROM tracks WHERE video_id = ?", (video_id,))
             conn.execute("DELETE FROM videos WHERE id = ?", (video_id,))
 
@@ -566,6 +587,11 @@ def delete_lyrics(lyrics_id: str) -> dict | None:
         ).fetchall()
         removed_tracks = [r["id"] for r in track_rows]
         with conn:
+            if removed_tracks:
+                conn.executemany(
+                    "DELETE FROM align_jobs WHERE track_id = ?",
+                    [(tid,) for tid in removed_tracks],
+                )
             conn.execute("DELETE FROM tracks WHERE lyrics_id = ?", (lyrics_id,))
             conn.execute("DELETE FROM lyrics WHERE id = ?", (lyrics_id,))
 
@@ -695,6 +721,7 @@ def delete_track(track_id: str) -> bool:
     """Remove a track match (does not delete MV or lyrics)."""
     with _lock:
         conn = _connect()
+        conn.execute("DELETE FROM align_jobs WHERE track_id = ?", (track_id,))
         cur = conn.execute("DELETE FROM tracks WHERE id = ?", (track_id,))
         conn.commit()
         return cur.rowcount > 0
@@ -780,3 +807,127 @@ def list_download_jobs() -> list[dict]:
         conn = _connect()
         rows = conn.execute("SELECT * FROM downloads ORDER BY created_at ASC").fetchall()
         return [_download_row(r) for r in rows]  # type: ignore[misc]
+
+
+# --- Align jobs (remote Whisper) ---
+
+def _align_row(row: sqlite3.Row | None) -> dict | None:
+    if row is None:
+        return None
+    return {
+        "id": row["id"],
+        "track_id": row["track_id"],
+        "status": row["status"],
+        "progress": float(row["progress"] or 0),
+        "message": row["message"] or "",
+        "matched": row["matched"],
+        "unmatched": row["unmatched"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+_ALIGN_ACTIVE = ("queued", "extracting", "aligning")
+
+
+def add_align_job(track_id: str) -> dict:
+    now = time.time()
+    job = {
+        "id": new_id("al_"),
+        "track_id": track_id,
+        "status": "queued",
+        "progress": 0.0,
+        "message": "Queued",
+        "matched": None,
+        "unmatched": None,
+        "created_at": now,
+        "updated_at": now,
+    }
+    with _lock:
+        conn = _connect()
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO align_jobs (
+                    id, track_id, status, progress, message, matched, unmatched,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    job["id"],
+                    job["track_id"],
+                    job["status"],
+                    job["progress"],
+                    job["message"],
+                    job["matched"],
+                    job["unmatched"],
+                    job["created_at"],
+                    job["updated_at"],
+                ),
+            )
+    return job
+
+
+def update_align_job(job_id: str, **fields: Any) -> dict | None:
+    with _lock:
+        conn = _connect()
+        row = conn.execute("SELECT * FROM align_jobs WHERE id = ?", (job_id,)).fetchone()
+        if not row:
+            return None
+        j = _align_row(row)
+        assert j is not None
+        for k, v in fields.items():
+            if k in ("status", "progress", "message", "matched", "unmatched") and v is not None:
+                j[k] = v
+        j["updated_at"] = time.time()
+        with conn:
+            conn.execute(
+                """
+                UPDATE align_jobs SET
+                    status = ?, progress = ?, message = ?, matched = ?, unmatched = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    j["status"],
+                    float(j["progress"] or 0),
+                    j["message"] or "",
+                    j["matched"],
+                    j["unmatched"],
+                    j["updated_at"],
+                    job_id,
+                ),
+            )
+        return j
+
+
+def get_align_job(job_id: str) -> dict | None:
+    with _lock:
+        conn = _connect()
+        row = conn.execute("SELECT * FROM align_jobs WHERE id = ?", (job_id,)).fetchone()
+        return _align_row(row)
+
+
+def latest_align_job(track_id: str) -> dict | None:
+    with _lock:
+        conn = _connect()
+        row = conn.execute(
+            "SELECT * FROM align_jobs WHERE track_id = ? ORDER BY created_at DESC LIMIT 1",
+            (track_id,),
+        ).fetchone()
+        return _align_row(row)
+
+
+def active_align_job(track_id: str) -> dict | None:
+    with _lock:
+        conn = _connect()
+        placeholders = ",".join("?" * len(_ALIGN_ACTIVE))
+        row = conn.execute(
+            f"""
+            SELECT * FROM align_jobs
+            WHERE track_id = ? AND status IN ({placeholders})
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            (track_id, *_ALIGN_ACTIVE),
+        ).fetchone()
+        return _align_row(row)

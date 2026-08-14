@@ -25,6 +25,7 @@ You are working on a karaoke system with Admin and User roles. Follow these rule
    - Use `yt-dlp` for MV downloads (do not substitute another tool).
    - Source lyrics primarily from Genius.com.
    - Users must only ever see **Completed** tracks.
+   - Whisper, if used, runs on a configured remote worker — do not load the model on this PC.
    - Do not implement Non-Goals listed in the Spec.
 
 6. **Keep it simple**
