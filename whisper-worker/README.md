@@ -11,6 +11,8 @@ Copy this folder onto the other machine. Commands below are **PowerShell** (Wind
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+# CUDA 12 libs (required on Windows — a GeForce driver is not enough)
+.\.venv\Scripts\python.exe -m pip install "nvidia-cublas-cu12" "nvidia-cudnn-cu12==9.*"
 
 # first request downloads the model weights
 $env:HOST = "0.0.0.0"
@@ -25,6 +27,10 @@ $env:WHISPER_COMPUTE_TYPE = "float16"
 
 .\.venv\Scripts\python.exe server.py
 ```
+
+If you already created the venv, only the extra pip line + a worker restart is needed.
+
+`cublas64_12.dll is not found` means CTranslate2 cannot see CUDA 12. Install the two `nvidia-*` packages above (preferred) or install [CUDA Toolkit 12.x](https://developer.nvidia.com/cuda-downloads) and make sure its `bin` folder is on `PATH`. CUDA 13-only installs do not provide `cublas64_12.dll`.
 
 Env vars set this way last for the current PowerShell window only. Check locally:
 
@@ -80,5 +86,6 @@ One job at a time. A second request gets `429` until the first finishes.
 ## Notes
 
 - CPU works but a 3–5 minute song can take several minutes. GPU is much faster.
+- Random `GET /` or `/cgi/…` 404s in the log are other LAN devices probing the port. Harmless if `WHISPER_TOKEN` is set.
 - Alignment is a first pass. Review in Admin preview before marking Completed.
 - To upgrade later (e.g. WhisperX), keep this `/v1/align` contract so the karaoke app does not change.

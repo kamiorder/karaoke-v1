@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import threading
+from pathlib import Path
 from typing import Any
 
 _lock = threading.Lock()
@@ -33,6 +34,65 @@ def pick_model(device: str) -> str:
     if env:
         return env
     return "large-v3" if device == "cuda" else "small"
+
+
+def _nvidia_lib_dirs() -> list[str]:
+    """Locate pip-installed NVIDIA CUDA/cuDNN DLL dirs (Windows + Linux)."""
+    found: list[str] = []
+    seen: set[str] = set()
+    modules = (
+        "nvidia.cublas",
+        "nvidia.cublas.lib",
+        "nvidia.cudnn",
+        "nvidia.cudnn.lib",
+        "nvidia.cuda_runtime",
+        "nvidia.cuda_runtime.lib",
+        "nvidia.cuda_nvrtc",
+        "nvidia.cuda_nvrtc.lib",
+    )
+    for name in modules:
+        try:
+            mod = __import__(name, fromlist=["*"])
+        except Exception:
+            continue
+        file = getattr(mod, "__file__", None)
+        if not file:
+            continue
+        root = Path(file).resolve().parent
+        candidates = [root, root / "bin", root / "lib", root / "lib" / "x64"]
+        for p in candidates:
+            if not p.is_dir():
+                continue
+            key = str(p)
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append(key)
+    return found
+
+
+def prepend_cuda_libs() -> None:
+    """Make pip CUDA 12 DLLs visible before CTranslate2 loads.
+
+    On Windows, a game driver is not enough — CTranslate2 needs cublas64_12.dll.
+    Installing nvidia-cublas-cu12 / nvidia-cudnn-cu12 puts those next to the venv;
+    Python 3.8+ still will not find them unless we add_dll_directory + PATH.
+    """
+    extra = _nvidia_lib_dirs()
+    if not extra:
+        return
+    os.environ["PATH"] = os.pathsep.join(extra + [os.environ.get("PATH", "")])
+    if os.name != "nt":
+        os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(
+            extra + [os.environ.get("LD_LIBRARY_PATH", "")]
+        )
+    adder = getattr(os, "add_dll_directory", None)
+    if adder:
+        for d in extra:
+            try:
+                adder(d)
+            except OSError:
+                pass
 
 
 def pick_compute_type(device: str) -> str:
@@ -65,6 +125,7 @@ def load_model() -> None:
         _device = device
         _model_name = name
         try:
+            prepend_cuda_libs()
             from faster_whisper import WhisperModel
 
             _model = WhisperModel(name, device=device, compute_type=compute)
@@ -72,8 +133,15 @@ def load_model() -> None:
         except Exception as e:
             _model = None
             _status = "error"
-            _load_error = str(e)[:500]
-            raise
+            msg = str(e)
+            if "cublas" in msg.lower() or "cudnn" in msg.lower():
+                msg += (
+                    " — CUDA 12 runtime DLLs missing. On the Whisper PC run: "
+                    r'.\.venv\Scripts\python.exe -m pip install "nvidia-cublas-cu12" "nvidia-cudnn-cu12==9.*" '
+                    "then restart the worker. A game driver is not enough."
+                )
+            _load_error = msg[:500]
+            raise RuntimeError(msg) from e
 
 
 def transcribe_words(audio_path: str, language: str | None = None) -> tuple[list[dict], float, str | None]:
