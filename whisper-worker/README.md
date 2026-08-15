@@ -6,65 +6,34 @@ The karaoke app extracts a small mono MP3 from the MV and POSTs it here with the
 
 ## Setup (Whisper PC)
 
-Copy this folder onto the other machine. Commands below are **PowerShell** (Windows).
+Copy this folder onto the GPU machine.
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-# CUDA 12 libs (required on Windows — a GeForce driver is not enough)
-.\.venv\Scripts\python.exe -m pip install "nvidia-cublas-cu12" "nvidia-cudnn-cu12==9.*"
+**Linux / Git Bash:** `./run.sh`  
+**PowerShell:** `.\run.ps1`
 
-# first request downloads the model weights
-$env:HOST = "0.0.0.0"
-$env:PORT = "8090"
-# optional: shared secret so other LAN devices cannot burn the GPU
-$env:WHISPER_TOKEN = "pick-a-secret"
+That creates `.venv`, installs `faster-whisper` (and CUDA 12 DLLs on Windows), then listens on `0.0.0.0:8090` with `large-v3` on CUDA.
 
-# recommended on an NVIDIA GPU (e.g. 4060 Ti 16GB)
-$env:WHISPER_DEVICE = "cuda"
-$env:WHISPER_MODEL = "large-v3"
-$env:WHISPER_COMPUTE_TYPE = "float16"
+Optional: copy `env.example` to `.env` in this folder to set `WHISPER_TOKEN` or override model/device.
 
-.\.venv\Scripts\python.exe server.py
-```
+`cublas64_12.dll is not found` means CUDA 12 runtime DLLs are missing. `run.ps1` / `run.sh` already try to `pip install nvidia-cublas-cu12 nvidia-cudnn-cu12==9.*`. If that failed, run it once by hand or install [CUDA Toolkit 12.x](https://developer.nvidia.com/cuda-downloads). A game driver is not enough. CUDA 13-only installs do not provide `cublas64_12.dll`.
 
-If you already created the venv, only the extra pip line + a worker restart is needed.
-
-`cublas64_12.dll is not found` means CTranslate2 cannot see CUDA 12. Install the two `nvidia-*` packages above (preferred) or install [CUDA Toolkit 12.x](https://developer.nvidia.com/cuda-downloads) and make sure its `bin` folder is on `PATH`. CUDA 13-only installs do not provide `cublas64_12.dll`.
-
-Env vars set this way last for the current PowerShell window only. Check locally:
+Check locally:
 
 ```powershell
 Invoke-RestMethod http://127.0.0.1:8090/v1/health
-# or with a token:
-Invoke-RestMethod http://127.0.0.1:8090/v1/health -Headers @{ Authorization = "Bearer pick-a-secret" }
 ```
 
-From the karaoke PC (Linux):
-
 ```bash
-curl http://192.168.x.x:8090/v1/health
-# or with a token:
-curl -H "Authorization: Bearer pick-a-secret" http://192.168.x.x:8090/v1/health
-```
-
-If you run the worker on Linux instead of Windows:
-
-```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-export HOST=0.0.0.0 PORT=8090
-export WHISPER_TOKEN=pick-a-secret
-export WHISPER_DEVICE=cuda WHISPER_MODEL=large-v3 WHISPER_COMPUTE_TYPE=float16
-.venv/bin/python server.py
+curl http://127.0.0.1:8090/v1/health
 ```
 
 ## Karaoke PC
 
-```bash
-export WHISPER_URL=http://192.168.x.x:8090
-export WHISPER_TOKEN=pick-a-secret   # if the worker has one
-./run.sh
+Put the worker URL in the karaoke `.env`, then `./run.sh`:
+
+```
+WHISPER_URL=http://192.168.x.x:8090
+WHISPER_TOKEN=pick-a-secret
 ```
 
 `ffmpeg` must be installed on the karaoke PC (used to extract audio). The full MV is never uploaded.

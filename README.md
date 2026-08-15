@@ -8,26 +8,30 @@ Local karaoke system with Admin and User roles.
 ## Quick start
 
 ```bash
-# One-time setup (Python 3.12+)
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-
-# Run server
 ./run.sh
 # → http://127.0.0.1:8765
 #   Admin: http://127.0.0.1:8765/admin.html
 #   User:  http://127.0.0.1:8765/user.html
-
-# Optional: remote Whisper auto-timing (worker runs on another PC)
-# export WHISPER_URL=http://192.168.x.x:8090
-# export WHISPER_TOKEN=pick-a-secret   # if the worker requires it
-# See whisper-worker/README.md
-
-# If YouTube returns HTTP 429 / “not a bot”, give yt-dlp cookies (pick one):
-#   export YTDLP_COOKIES_FROM_BROWSER=chromium   # or chrome / firefox
-#   # OR put a Netscape cookies export at: media/youtube.cookies.txt
-# then restart ./run.sh
 ```
+
+`./run.sh` creates `.venv` and installs deps the first time.
+
+Optional Whisper auto-timing: on the karaoke PC put this in `.env` (see `env.example`), then `./run.sh` again:
+
+```
+WHISPER_URL=http://192.168.x.x:8090
+WHISPER_TOKEN=pick-a-secret
+```
+
+On the GPU PC: `whisper-worker/run.sh` (or `.\run.ps1` in PowerShell). See `whisper-worker/README.md`.
+
+If YouTube returns HTTP 429 / “not a bot”, add to `.env`:
+
+```
+YTDLP_COOKIES_FROM_BROWSER=chromium
+```
+
+or put a Netscape cookies export at `media/youtube.cookies.txt`.
 
 ## Core Files
 
