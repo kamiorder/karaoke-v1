@@ -58,6 +58,20 @@ if [[ "${WHISPER_ALIGNER}" == "whisperx" || "${WHISPER_ALIGNER}" == "auto" ]]; t
       echo "whisperx import OK"
     fi
   fi
+  # whisperx's pip package installs CPU torch. Reinstall the CUDA wheel on this GPU PC.
+  if [[ "${WHISPER_DEVICE}" == "cuda" ]] && "$py" -c "import whisperx" >/dev/null 2>&1; then
+    if ! "$py" -c "import torch; raise SystemExit(0 if torch.cuda.is_available() else 1)" >/dev/null 2>&1; then
+      echo "whisperx is present, but PyTorch is CPU-only. Installing CUDA 12 torch…"
+      if ! "$py" -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu124 \
+        || ! "$py" -c "import torch; raise SystemExit(0 if torch.cuda.is_available() else 1)" >/dev/null 2>&1; then
+        echo "WARN: torch still has no CUDA. WhisperX stays off; faster-whisper still uses the GPU."
+        echo "  Fix on this GPU PC (not the karaoke PC):"
+        echo "  $py -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu124"
+      else
+        echo "torch CUDA OK"
+      fi
+    fi
+  fi
 fi
 
 echo "Whisper worker → http://${HOST}:${PORT}"

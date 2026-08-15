@@ -47,6 +47,11 @@ function Test-WhisperX([string]$python) {
   return ($LASTEXITCODE -eq 0)
 }
 
+function Test-TorchCuda([string]$python) {
+  & $python -c "import torch; raise SystemExit(0 if torch.cuda.is_available() else 1)" 2>$null | Out-Null
+  return ($LASTEXITCODE -eq 0)
+}
+
 if ($env:WHISPER_ALIGNER -eq "whisperx" -or $env:WHISPER_ALIGNER -eq "auto") {
   if (-not (Test-WhisperX $py)) {
     Write-Host "Installing whisperx into .venv (this can take several minutes)…"
@@ -61,6 +66,21 @@ if ($env:WHISPER_ALIGNER -eq "whisperx" -or $env:WHISPER_ALIGNER -eq "auto") {
       Write-Host "WARN: still no module whisperx. Worker will start with faster-whisper."
       Write-Host "  Fix: $py -m pip install whisperx"
       Write-Host "  then restart this script."
+    }
+  }
+  # whisperx's pip package installs CPU torch. Reinstall the CUDA wheel on this GPU PC.
+  if ((Test-WhisperX $py) -and $env:WHISPER_DEVICE -eq "cuda" -and -not (Test-TorchCuda $py)) {
+    Write-Host "whisperx is present, but PyTorch is CPU-only. Installing CUDA 12 torch…"
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    & $py -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu124
+    $ErrorActionPreference = $prev
+    if (Test-TorchCuda $py) {
+      Write-Host "torch CUDA OK"
+    } else {
+      Write-Host "WARN: torch still has no CUDA. WhisperX stays off; faster-whisper still uses the GPU."
+      Write-Host "  Fix on this GPU PC (not the karaoke PC):"
+      Write-Host "  $py -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu124"
     }
   }
 }

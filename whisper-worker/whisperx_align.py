@@ -19,21 +19,74 @@ _models: dict[str, tuple[Any, Any]] = {}
 
 _import_error: str | None = None
 
+# pip install whisperx pulls the CPU torch wheel. WhisperX needs the CUDA build
+# on the GPU PC. Do not run this on the karaoke PC.
+CUDA_TORCH_PIP = (
+    "torch torchaudio --index-url https://download.pytorch.org/whl/cu124"
+)
+
+
+def _device() -> str:
+    return (os.environ.get("WHISPER_DEVICE") or "cuda").strip() or "cuda"
+
+
+def cuda_torch_install_message() -> str:
+    return (
+        "Torch not compiled with CUDA enabled. "
+        "pip install whisperx pulled a CPU-only PyTorch. "
+        "On the GPU PC (the 4060 Ti, not the karaoke PC), inside whisper-worker: "
+        r".\.venv\Scripts\python.exe -m pip install " + CUDA_TORCH_PIP + " "
+        "then restart .\\run.ps1"
+    )
+
+
+def torch_cuda_ok() -> bool:
+    try:
+        import torch
+
+        return bool(torch.cuda.is_available())
+    except Exception:
+        return False
+
 
 def available() -> bool:
+    """Import works and the configured device can actually run WhisperX."""
     global _import_error
     try:
         import whisperx  # noqa: F401
-
-        _import_error = None
-        return True
     except Exception as e:
         _import_error = str(e)
         return False
+    if _device() != "cuda":
+        _import_error = None
+        return True
+    if torch_cuda_ok():
+        _import_error = None
+        return True
+    try:
+        import torch
+
+        compiled = getattr(torch.version, "cuda", None)
+        if compiled:
+            _import_error = (
+                f"torch CUDA {compiled} is compiled but not available "
+                "(driver or GPU not visible to this Python)"
+            )
+        else:
+            _import_error = "Torch not compiled with CUDA enabled"
+    except Exception as e:
+        _import_error = f"torch import failed: {e}"
+    return False
 
 
 def missing_message() -> str:
     detail = _import_error or "No module named 'whisperx'"
+    if "not compiled with CUDA" in detail or "torch CUDA" in detail:
+        return cuda_torch_install_message() if "not compiled" in detail else (
+            f"{detail}. On the GPU PC inside whisper-worker: "
+            r".\.venv\Scripts\python.exe -m pip install " + CUDA_TORCH_PIP + " "
+            "then restart .\\run.ps1"
+        )
     return (
         f"{detail}. Install on the GPU PC inside whisper-worker: "
         r'.\.venv\Scripts\python.exe -m pip install -U pip whisperx '
@@ -74,11 +127,9 @@ def flatten_words(result: dict) -> list[dict]:
     return words
 
 
-def _device() -> str:
-    return (os.environ.get("WHISPER_DEVICE") or "cuda").strip() or "cuda"
-
-
 def _load_align_model(language: str, device: str):
+    if device == "cuda" and not torch_cuda_ok():
+        raise RuntimeError(missing_message())
     key = f"{language}:{device}"
     with _lock:
         if key in _models:
@@ -128,6 +179,7 @@ def status() -> dict[str, Any]:
         "available": available(),
         "loaded_languages": langs,
         "device": _device() if _models else "",
+        "torch_cuda": torch_cuda_ok(),
     }
 
 

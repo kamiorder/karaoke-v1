@@ -12,7 +12,11 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "whisper-worker"))
 
 from aligner import preferred, requested, resolve  # noqa: E402
-from whisperx_align import flatten_words, official_texts  # noqa: E402
+from whisperx_align import (  # noqa: E402
+    cuda_torch_install_message,
+    flatten_words,
+    official_texts,
+)
 
 
 class WhisperXHelperTests(unittest.TestCase):
@@ -52,6 +56,12 @@ class WhisperXHelperTests(unittest.TestCase):
         self.assertEqual(resolve("whisper"), "whisper")
         # Explicit request stays whisperx so the worker can return a 422 + install hint
         self.assertEqual(resolve("whisperx"), "whisperx")
+
+    def test_cuda_torch_message_is_for_the_gpu_pc(self) -> None:
+        msg = cuda_torch_install_message()
+        self.assertIn("not compiled with CUDA", msg)
+        self.assertIn("not the karaoke PC", msg)
+        self.assertIn("download.pytorch.org/whl/cu124", msg)
 
 
 if __name__ == "__main__":

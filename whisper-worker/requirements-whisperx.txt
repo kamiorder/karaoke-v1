@@ -1,3 +1,4 @@
 # Optional. Official Genius lines are force-aligned to the audio.
 # faster-whisper stays installed and is the fallback.
+# This wheel pulls CPU torch. run.ps1 / run.sh reinstall CUDA torch after.
 whisperx

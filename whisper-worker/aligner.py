@@ -42,7 +42,7 @@ def preferred() -> str:
         return "whisperx"
     if want == "whisperx":
         sys.stderr.write(
-            "WHISPER_ALIGNER=whisperx but whisperx is not installed; using faster-whisper.\n"
+            "WHISPER_ALIGNER=whisperx but WhisperX is not usable; using faster-whisper.\n"
         )
     return "whisper"
 

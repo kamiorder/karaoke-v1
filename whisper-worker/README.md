@@ -13,14 +13,23 @@ Copy this folder onto the GPU machine.
 
 That creates `.venv`, installs `faster-whisper` (and CUDA 12 DLLs on Windows), then listens on `0.0.0.0:8090` with `large-v3` on CUDA.
 
-If WhisperX can be imported, official Genius lines are **force-aligned** to the audio for tighter times. `.\run.ps1` / `./run.sh` try to `pip install whisperx` into `.venv`. If you still see `No module named 'whisperx'`, run it by hand in this folder:
+If WhisperX can be imported **and** its PyTorch build has CUDA, official Genius lines are **force-aligned** to the audio for tighter times. `.\run.ps1` / `./run.sh` try to `pip install whisperx` into `.venv`, then replace the CPU torch wheel that package pulls.
+
+If you still see `No module named 'whisperx'`, on the **GPU PC** (not the karaoke PC):
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -U pip whisperx
 .\run.ps1
 ```
 
-faster-whisper stays installed. Pick a Whisper size in Admin if WhisperX is not available. Set `WHISPER_ALIGNER=whisper` in `.env` to skip WhisperX entirely.
+`Torch not compiled with CUDA enabled` means whisperx installed a CPU-only PyTorch. On the **GPU PC**:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu124
+.\run.ps1
+```
+
+faster-whisper stays installed and still uses the GPU via CTranslate2. Pick a Whisper size in Admin if WhisperX is not available. Set `WHISPER_ALIGNER=whisper` in `.env` to skip WhisperX entirely.
 
 Optional: copy `env.example` to `.env` in this folder to set `WHISPER_TOKEN` or override model/device/aligner.
 

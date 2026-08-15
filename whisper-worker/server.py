@@ -282,16 +282,20 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def _preload() -> None:
-    aligner = preferred_aligner()
-    try:
-        if aligner == "whisperx":
-            import whisperx_align
+    import transcribe
+    import whisperx_align
 
+    aligner = preferred_aligner()
+    if aligner == "whisperx":
+        try:
             whisperx_align.preload("en")
             sys.stderr.write("WhisperX aligner ready: %s\n" % whisperx_align.status())
             return
-        import transcribe
-
+        except Exception:
+            traceback.print_exc()
+            sys.stderr.write("WhisperX preload failed: %s\n" % whisperx_align.missing_message())
+            sys.stderr.write("Falling back to faster-whisper (CTranslate2 still uses the GPU).\n")
+    try:
         transcribe.load_model()
         sys.stderr.write("Whisper model ready: %s\n" % transcribe.status())
     except Exception:
