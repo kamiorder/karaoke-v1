@@ -186,11 +186,23 @@
             <input type="number" id="offsetNum" step="0.1" value="0" class="offset-num" title="Lyric offset in seconds" />
           </div>
           <div class="preview-actions">
-            <button type="button" id="btnAutoTime" class="secondary" title="Send extracted audio to the LAN Whisper worker and stamp times onto these Genius lines">
-              Auto-time with Whisper
+            <label class="aligner-pick" for="alignerSelect">
+              <span>Timer</span>
+              <select id="alignerSelect" title="Which model the LAN worker should run for this Auto-time">
+                <option value="whisper">Whisper (worker default)</option>
+              </select>
+            </label>
+            <button type="button" id="btnAutoTime" class="secondary" title="Send extracted audio to the LAN worker and stamp times onto these Genius lines">
+              Auto-time
             </button>
             <button type="button" id="btnSaveOffset" class="secondary">Save offset</button>
             <button type="button" id="btnComplete" class="ok">Mark Completed</button>
+          </div>
+          <div class="lyrics-source-bar hidden" id="lyricsSourceBar">
+            <span class="muted">Overlay</span>
+            <button type="button" id="btnLyricsExisting" class="secondary is-on" aria-pressed="true">Existing</button>
+            <button type="button" id="btnLyricsProposed" class="secondary" aria-pressed="false">Proposed (API)</button>
+            <button type="button" id="btnApplyProposed" class="ok" disabled title="Copy proposed times onto the existing lyrics">Apply</button>
           </div>
           <div class="progress" id="alignProgressBar" style="margin-top:8px"><span id="alignProgressFill"></span></div>
           <p class="status" id="previewStatus"></p>

@@ -112,24 +112,25 @@ def status() -> dict[str, Any]:
     }
 
 
-def load_model() -> None:
-    """Load (or reload after error). Safe to call from a background thread."""
+def load_model(name: str | None = None) -> None:
+    """Load (or switch) the faster-whisper model. Safe from a background thread."""
     global _model, _load_error, _status, _device, _model_name
     with _lock:
-        if _model is not None:
+        device = pick_device()
+        want = (name or "").strip() or pick_model(device)
+        if _model is not None and _model_name == want and _status == "ready":
             return
         _status = "loading"
         _load_error = None
-        device = pick_device()
-        name = pick_model(device)
+        _model = None
         compute = pick_compute_type(device)
         _device = device
-        _model_name = name
+        _model_name = want
         try:
             prepend_cuda_libs()
             from faster_whisper import WhisperModel
 
-            _model = WhisperModel(name, device=device, compute_type=compute)
+            _model = WhisperModel(want, device=device, compute_type=compute)
             _status = "ready"
         except Exception as e:
             _model = None
@@ -210,12 +211,13 @@ def transcribe_words(
     audio_path: str,
     language: str | None = None,
     prompt: str | None = None,
+    model: str | None = None,
 ) -> tuple[list[dict], float, str | None]:
     """
     Returns (words, duration_sec, detected_language).
     Each word: {word, start, end}.
     """
-    load_model()
+    load_model(model)
     assert _model is not None
     lang = (language or "").strip() or None
     hint = (prompt or "").strip() or None

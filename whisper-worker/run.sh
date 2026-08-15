@@ -45,8 +45,16 @@ export PORT="${PORT:-8090}"
 export WHISPER_DEVICE="${WHISPER_DEVICE:-cuda}"
 export WHISPER_MODEL="${WHISPER_MODEL:-large-v3}"
 export WHISPER_COMPUTE_TYPE="${WHISPER_COMPUTE_TYPE:-float16}"
+export WHISPER_ALIGNER="${WHISPER_ALIGNER:-auto}"
+
+if [[ "${WHISPER_ALIGNER}" == "whisperx" || "${WHISPER_ALIGNER}" == "auto" ]]; then
+  if ! "$py" -c "import whisperx" >/dev/null 2>&1; then
+    echo "Installing optional whisperx (force-align official lyrics)…"
+    "$py" -m pip install -r requirements-whisperx.txt || echo "whisperx install failed; faster-whisper fallback stays."
+  fi
+fi
 
 echo "Whisper worker → http://${HOST}:${PORT}"
-echo "  device=${WHISPER_DEVICE} model=${WHISPER_MODEL}"
+echo "  device=${WHISPER_DEVICE} model=${WHISPER_MODEL} aligner=${WHISPER_ALIGNER}"
 
 exec "$py" server.py

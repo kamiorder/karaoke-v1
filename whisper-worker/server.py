@@ -16,6 +16,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from align import align_lines, is_nonsingable, is_section_header
+from aligner import options as aligner_options
+from aligner import preferred as preferred_aligner
+from aligner import resolve as resolve_aligner
 
 PORT = int(os.environ.get("PORT") or os.environ.get("WHISPER_PORT") or "8090")
 HOST = os.environ.get("HOST") or os.environ.get("WHISPER_HOST") or "0.0.0.0"
@@ -121,20 +124,33 @@ class Handler(BaseHTTPRequestHandler):
             return json_response(self, 404, {"error": "not found"})
         if not _authorized(self):
             return json_response(self, 401, {"error": "unauthorized"})
+        import whisperx_align
+
+        info: dict = {"status": "unloaded", "model": "", "device": "", "error": None}
         try:
             import transcribe
+
+            info = transcribe.status()
         except Exception as e:
-            return json_response(self, 200, {"ok": True, "status": "error", "error": str(e)})
-        info = transcribe.status()
+            info["error"] = str(e)[:200]
+        xinfo = whisperx_align.status()
+        aligner = preferred_aligner()
+        ready = (
+            (aligner == "whisperx" and xinfo.get("available"))
+            or info.get("status") == "ready"
+        )
         return json_response(
             self,
             200,
             {
-                "ok": info.get("status") != "error",
-                "status": info.get("status"),
-                "model": info.get("model"),
-                "device": info.get("device"),
-                "error": info.get("error"),
+                "ok": bool(ready or aligner == "whisper"),
+                "status": "ready" if ready else info.get("status"),
+                "model": "whisperx-align" if aligner == "whisperx" else info.get("model"),
+                "device": info.get("device") or xinfo.get("device"),
+                "aligner": aligner,
+                "whisperx": xinfo.get("available"),
+                "options": aligner_options(),
+                "error": None if ready else info.get("error"),
             },
         )
 
@@ -168,11 +184,15 @@ class Handler(BaseHTTPRequestHandler):
                 language = guess_language(lyrics)
 
             import transcribe
+            import whisperx_align
 
             prompt = lyrics_prompt(lyrics)
+            req_aligner = (fields.get("aligner") or "").strip()
+            req_model = (fields.get("model") or "").strip() or None
+            aligner = resolve_aligner(req_aligner)
             sys.stderr.write(
-                "align: %d lyric lines, %d audio bytes, lang=%s, prompt_chars=%d\n"
-                % (len(lyrics), len(audio), language or "auto", len(prompt))
+                "align: %d lyric lines, %d audio bytes, lang=%s, aligner=%s model=%s\n"
+                % (len(lyrics), len(audio), language or "auto", aligner, req_model or "-")
             )
             if len(audio) < 1000:
                 return json_response(self, 400, {"error": f"audio too small ({len(audio)} bytes)"})
@@ -181,16 +201,33 @@ class Handler(BaseHTTPRequestHandler):
             os.close(fd)
             Path(tmp_path).write_bytes(audio)
 
-            words, duration, detected = transcribe.transcribe_words(
-                tmp_path, language=language, prompt=prompt
-            )
+            words: list = []
+            duration = 0.0
+            detected = language
+            used = aligner
+            if aligner == "whisperx":
+                try:
+                    words, duration, detected = whisperx_align.align_official(
+                        tmp_path, lyrics, language
+                    )
+                    sys.stderr.write(
+                        "whisperx: %d words, duration=%.1fs\n" % (len(words), duration)
+                    )
+                except Exception as e:
+                    sys.stderr.write("whisperx failed (%s); falling back to faster-whisper\n" % e)
+                    used = "whisper"
+
+            if used != "whisperx":
+                words, duration, detected = transcribe.transcribe_words(
+                    tmp_path, language=language, prompt=prompt, model=req_model
+                )
             if not words:
                 return json_response(
                     self,
                     422,
                     {
                         "error": (
-                            "Whisper decoded no speech (0 words). "
+                            "No word timestamps (0 words). "
                             "Audio may be unreadable on this PC. Karaoke now sends WAV; "
                             "restart both sides. If you still send MP3, install ffmpeg here."
                         )
@@ -199,20 +236,24 @@ class Handler(BaseHTTPRequestHandler):
             result = align_lines(lyrics, words)
             info = transcribe.status()
             sys.stderr.write(
-                "align done: words=%d matched=%d unmatched=%d\n"
-                % (len(words), result["matched"], result["unmatched"])
+                "align done: aligner=%s words=%d matched=%d unmatched=%d\n"
+                % (used, len(words), result["matched"], result["unmatched"])
             )
+            how = result.get("method") or "match"
+            if used == "whisperx":
+                how = "whisperx+" + str(how)
             return json_response(
                 self,
                 200,
                 {
                     "lines": result["lines"],
                     "meta": {
-                        "model": info.get("model"),
-                        "device": info.get("device"),
+                        "model": "whisperx-align" if used == "whisperx" else info.get("model"),
+                        "device": info.get("device") or whisperx_align.status().get("device"),
+                        "aligner": used,
                         "matched": result["matched"],
                         "unmatched": result["unmatched"],
-                        "method": result.get("method"),
+                        "method": how,
                         "duration": duration,
                         "language": detected or language,
                         "word_count": len(words),
@@ -234,7 +275,14 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def _preload() -> None:
+    aligner = preferred_aligner()
     try:
+        if aligner == "whisperx":
+            import whisperx_align
+
+            whisperx_align.preload("en")
+            sys.stderr.write("WhisperX aligner ready: %s\n" % whisperx_align.status())
+            return
         import transcribe
 
         transcribe.load_model()
@@ -248,6 +296,7 @@ def main() -> None:
     threading.Thread(target=_preload, daemon=True).start()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     print(f"Whisper worker listening on http://{HOST}:{PORT}")
+    print(f"  aligner: {preferred_aligner()}")
     print("  GET  /v1/health")
     print("  POST /v1/align   multipart: audio + lyrics JSON")
     if TOKEN:

@@ -42,7 +42,7 @@ Build a karaoke system where:
 ### 3. Admin – Match & Complete
 - UI to pair a downloaded MV with a lyrics set
 - Ability to adjust timing / sync of lyrics against the video (basic offset or simple line timing)
-- Optional: send extracted audio + official Genius lines to a **remote** Whisper worker, which returns timestamps on those same lines (text is never replaced)
+- Optional: send extracted audio + official Genius lines to a **remote** Whisper worker, which returns timestamps on those same lines (text is never replaced). Admin chooses the worker path from the UI (WhisperX vs a Whisper model size) per Auto-time click. The worker result is a **proposed** lyric set; existing lyrics stay until the admin clicks Apply.
 - Preview the MV with lyrics overlay
 - Mark a track as **Completed** only when:
   - An MV is selected
@@ -87,6 +87,7 @@ Build a karaoke system where:
 - MVs and lyrics must live on local disk after download
 - Only Completed tracks are exposed to the user-facing app
 - If Whisper alignment is used, the model is **not** hosted on the karaoke PC; it is called via a configured LAN URL (`WHISPER_URL`). Karaoke sends extracted audio, never the full MV.
+- The LAN worker may force-align official Genius lines with WhisperX for tighter times. faster-whisper remains the fallback. Lyric text is never replaced.
 
 ## Success Criteria
 - Admin can download an MV via `yt-dlp` from a YouTube URL

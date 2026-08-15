@@ -15,7 +15,14 @@ from urllib.parse import parse_qs, unquote, urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import library
-from align import probe_worker, start_align, worker_configured
+from align import (
+    apply_proposal,
+    normalize_aligner,
+    normalize_model,
+    probe_worker,
+    start_align,
+    worker_configured,
+)
 from download import search_youtube, start_download
 from lyrics import (
     GeniusError,
@@ -372,6 +379,16 @@ class Handler(BaseHTTPRequestHandler):
             )
             return json_response(self, 201, {"lyrics": meta, "preview_lines": result["lines"][:20]})
 
+        if path.startswith("/api/align/") and path.endswith("/apply"):
+            job_id = path[len("/api/align/") : -len("/apply")].strip("/")
+            if not job_id or "/" in job_id:
+                return json_response(self, 400, {"error": "invalid job id"})
+            try:
+                job = apply_proposal(job_id)
+            except ValueError as e:
+                return json_response(self, 400, {"error": str(e)})
+            return json_response(self, 200, {"job": job})
+
         if path.startswith("/api/tracks/") and path.endswith("/align"):
             track_id = path[len("/api/tracks/") : -len("/align")].strip("/")
             if not track_id or "/" in track_id:
@@ -390,8 +407,14 @@ class Handler(BaseHTTPRequestHandler):
             active = library.active_align_job(track_id)
             if active:
                 return json_response(self, 202, {"job": active})
+            aligner = normalize_aligner(body.get("aligner"))
+            model = normalize_model(body.get("model"))
+            if body.get("aligner") and aligner is None:
+                return json_response(self, 400, {"error": "unknown aligner"})
+            if body.get("model") and model is None:
+                return json_response(self, 400, {"error": "unknown Whisper model"})
             job = library.add_align_job(track_id)
-            start_align(job["id"], track_id)
+            start_align(job["id"], track_id, aligner=aligner, model=model)
             return json_response(self, 202, {"job": job})
 
         if path == "/api/tracks":

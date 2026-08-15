@@ -50,6 +50,9 @@ def probe_worker() -> dict:
             "model": data.get("model"),
             "device": data.get("device"),
             "status": data.get("status"),
+            "aligner": data.get("aligner"),
+            "whisperx": data.get("whisperx"),
+            "options": data.get("options") or [],
         }
     except Exception as e:
         return {
@@ -60,8 +63,46 @@ def probe_worker() -> dict:
         }
 
 
-def start_align(job_id: str, track_id: str) -> None:
-    t = threading.Thread(target=_run_align, args=(job_id, track_id), daemon=True)
+ALLOWED_ALIGNERS = ("whisper", "whisperx", "faster-whisper", "fw", "x")
+ALLOWED_MODELS = (
+    "tiny",
+    "base",
+    "small",
+    "medium",
+    "large-v2",
+    "large-v3",
+)
+
+
+def normalize_aligner(raw: str | None) -> str | None:
+    s = (raw or "").strip().lower()
+    if not s:
+        return None
+    if s in ("whisperx", "x"):
+        return "whisperx"
+    if s in ("whisper", "faster-whisper", "fw"):
+        return "whisper"
+    return None
+
+
+def normalize_model(raw: str | None) -> str | None:
+    s = (raw or "").strip()
+    if not s:
+        return None
+    if s in ALLOWED_MODELS:
+        return s
+    return None
+
+
+def start_align(
+    job_id: str,
+    track_id: str,
+    aligner: str | None = None,
+    model: str | None = None,
+) -> None:
+    t = threading.Thread(
+        target=_run_align, args=(job_id, track_id, aligner, model), daemon=True
+    )
     t.start()
 
 
@@ -107,7 +148,13 @@ def _extract_audio(video_path: Path, dest: Path) -> None:
         raise RuntimeError(f"ffmpeg failed (exit {proc.returncode}): {tail}")
 
 
-def _post_align(audio_path: Path, lines: list[dict], language: str | None = None) -> dict:
+def _post_align(
+    audio_path: Path,
+    lines: list[dict],
+    language: str | None = None,
+    aligner: str | None = None,
+    model: str | None = None,
+) -> dict:
     deadline = time.time() + ALIGN_TIMEOUT
     last_err = "Whisper worker did not respond"
     lyrics_bytes = json.dumps(lines, ensure_ascii=False).encode("utf-8")
@@ -121,6 +168,10 @@ def _post_align(audio_path: Path, lines: list[dict], language: str | None = None
             data = {"lyrics": lyrics_bytes.decode("utf-8")}
             if language:
                 data["language"] = language
+            if aligner:
+                data["aligner"] = aligner
+            if model:
+                data["model"] = model
             try:
                 r = requests.post(
                     f"{WHISPER_URL}/v1/align",
@@ -172,7 +223,12 @@ def _apply_times(original: list[dict], timed: list) -> list[dict]:
     return apply_cues(out)
 
 
-def _run_align(job_id: str, track_id: str) -> None:
+def _run_align(
+    job_id: str,
+    track_id: str,
+    aligner: str | None = None,
+    model: str | None = None,
+) -> None:
     audio_path: Path | None = None
     try:
         if not WHISPER_URL:
@@ -221,19 +277,17 @@ def _run_align(job_id: str, track_id: str) -> None:
             message="Sending audio to Whisper worker (this can take a few minutes)…",
         )
         official = join_lyric_fragments(content.get("lines") or [])
-        payload = _post_align(audio_path, official)
+        payload = _post_align(audio_path, official, aligner=aligner, model=model)
         timed_lines = payload.get("lines") or []
         meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
         applied = _apply_times(official, timed_lines)
         new_times = sum(1 for l in applied if l.get("time") is not None)
         if new_times == 0:
             raise RuntimeError(
-                "Whisper returned no timestamps; existing times were left unchanged. "
+                "Whisper returned no timestamps; existing lyrics were left unchanged. "
                 f"(worker words={meta.get('word_count')}, matched={meta.get('matched')}, "
                 f"unmatched={meta.get('unmatched')}, lines_back={len(timed_lines)})"
             )
-        library.update_lyrics(track["lyrics_id"], lines=applied)
-        library.update_track(track_id, offset=0.0)
 
         matched = meta.get("matched")
         unmatched = meta.get("unmatched")
@@ -255,9 +309,10 @@ def _run_align(job_id: str, track_id: str) -> None:
             progress=100.0,
             matched=matched_i,
             unmatched=unmatched_i,
+            proposed=applied,
             message=(
-                f"Timed {matched_i} lines ({unmatched_i} unmatched, {how}). "
-                "Review preview before completing."
+                f"Proposed {matched_i} timed lines ({unmatched_i} unmatched, {how}). "
+                "Review Proposed, then click Apply to replace existing lyrics."
             ),
         )
     except Exception as e:
@@ -269,3 +324,26 @@ def _run_align(job_id: str, track_id: str) -> None:
                     audio_path.unlink()
             except OSError:
                 pass
+
+
+def apply_proposal(job_id: str) -> dict:
+    """Write a finished job's proposed lines onto the track's existing lyrics."""
+    job = library.get_align_job(job_id)
+    if not job:
+        raise ValueError("align job not found")
+    if job.get("status") == "error":
+        raise ValueError("cannot apply a failed job")
+    proposed = job.get("proposed") or []
+    if not proposed:
+        raise ValueError("no proposed lyrics to apply")
+    track = library.get_track(job["track_id"])
+    if not track:
+        raise ValueError("track not found")
+    library.update_lyrics(track["lyrics_id"], lines=proposed)
+    library.update_track(job["track_id"], offset=0.0)
+    updated = library.update_align_job(
+        job_id,
+        status="applied",
+        message="Proposed times applied to existing lyrics.",
+    )
+    return updated or job

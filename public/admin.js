@@ -39,6 +39,10 @@ const state = {
   trackLyricsEditMode: "combined",
   alignTimer: null,
   whisper: null,
+  existingLines: [],
+  proposedLines: [],
+  lyricsSource: "existing",
+  alignJobId: null,
 };
 
 /** Editor configs for library (step 2) and track (step 3) panels */
@@ -737,6 +741,7 @@ async function loadTrackLyricsEditor(lyricsId) {
   $("trackEditStatus").classList.remove("error", "ok");
   panel.classList.remove("hidden");
   fillLyricsEditors(lines);
+  state.existingLines = lines;
   $("editMeta").textContent = `${content.title} – ${content.artist} (${lines.length} lines)`;
   return content;
 }
@@ -746,6 +751,30 @@ function applyPreviewLines(lines) {
   const video = $("previewVideo");
   const idx = activeLyricIndex(state.previewLines, video.currentTime || 0, state.offset);
   renderOverlay($("previewOverlay"), state.previewLines, idx);
+}
+
+function syncLyricsSourceBar() {
+  const bar = $("lyricsSourceBar");
+  if (!bar) return;
+  const hasProposed = (state.proposedLines || []).length > 0;
+  bar.classList.toggle("hidden", !hasProposed);
+  const existingOn = state.lyricsSource !== "proposed";
+  $("btnLyricsExisting")?.classList.toggle("is-on", existingOn);
+  $("btnLyricsProposed")?.classList.toggle("is-on", !existingOn);
+  $("btnLyricsExisting")?.setAttribute("aria-pressed", existingOn ? "true" : "false");
+  $("btnLyricsProposed")?.setAttribute("aria-pressed", existingOn ? "false" : "true");
+  const applyBtn = $("btnApplyProposed");
+  if (applyBtn) applyBtn.disabled = !hasProposed;
+}
+
+function setLyricsSource(source) {
+  state.lyricsSource = source === "proposed" ? "proposed" : "existing";
+  const lines =
+    state.lyricsSource === "proposed" && (state.proposedLines || []).length
+      ? state.proposedLines
+      : state.existingLines;
+  applyPreviewLines(lines);
+  syncLyricsSourceBar();
 }
 
 /**
@@ -759,7 +788,9 @@ function pushLivePreview(which) {
     if (!tr || tr.lyrics_id !== state.selectedLyricsId) return;
   }
   try {
-    applyPreviewLines(parseEditorText(getEditorRawText(which)));
+    const parsed = parseEditorText(getEditorRawText(which));
+    state.existingLines = parsed;
+    if (state.lyricsSource !== "proposed") applyPreviewLines(parsed);
   } catch {
     /* ignore parse blips while typing */
   }
@@ -1385,7 +1416,11 @@ async function selectTrack(trackId) {
   try {
     const videoMeta = state.videos.find((v) => v.id === track.video_id);
     const content = await loadTrackLyricsEditor(track.lyrics_id);
-    applyPreviewLines((content && content.lines) || []);
+    state.existingLines = (content && content.lines) || [];
+    state.proposedLines = [];
+    state.lyricsSource = "existing";
+    applyPreviewLines(state.existingLines);
+    syncLyricsSourceBar();
     const video = $("previewVideo");
     if (videoMeta) {
       video.src = `/media/videos/${videoMeta.filename}`;
@@ -1491,17 +1526,56 @@ function setAlignProgress(pct) {
 function alignBusy(busy) {
   const btn = $("btnAutoTime");
   if (btn) btn.disabled = !!busy;
+  const sel = $("alignerSelect");
+  if (sel) sel.disabled = !!busy;
 }
 
-async function reloadPreviewAfterAlign() {
-  if (!state.selectedTrackId) return;
-  const track = state.tracks.find((t) => t.id === state.selectedTrackId);
-  if (!track) return;
-  setOffset(0);
-  const content = await loadTrackLyricsEditor(track.lyrics_id);
-  applyPreviewLines((content && content.lines) || []);
-  await refreshTracks();
-  await refreshLyrics();
+const ALIGNER_STORAGE = "karaoke.alignerChoice";
+
+function fillAlignerSelect(whisper) {
+  const sel = $("alignerSelect");
+  if (!sel) return;
+  const prev = sel.value || localStorage.getItem(ALIGNER_STORAGE) || "";
+  const options = (whisper && whisper.options) || [];
+  sel.innerHTML = "";
+  if (!options.length) {
+    sel.appendChild(new Option("Whisper (worker default)", "whisper"));
+    return;
+  }
+  for (const opt of options) {
+    if (!opt || !opt.id) continue;
+    const el = new Option(opt.label || opt.id, opt.id);
+    el.disabled = opt.available === false;
+    sel.appendChild(el);
+  }
+  const ids = [...sel.options].map((o) => o.value);
+  if (prev && ids.includes(prev) && !sel.querySelector(`[value="${prev}"]`)?.disabled) {
+    sel.value = prev;
+  } else {
+    const firstOk = options.find((o) => o.available !== false);
+    if (firstOk) sel.value = firstOk.id;
+  }
+}
+
+function selectedAlignerPayload() {
+  const raw = $("alignerSelect")?.value || "whisper";
+  localStorage.setItem(ALIGNER_STORAGE, raw);
+  if (raw === "whisperx" || raw === "x") return { aligner: "whisperx" };
+  if (raw.startsWith("whisper:")) {
+    return { aligner: "whisper", model: raw.slice("whisper:".length) };
+  }
+  return { aligner: "whisper" };
+}
+
+function takeProposedFromJob(job) {
+  const proposed = job && Array.isArray(job.proposed) ? job.proposed : [];
+  state.proposedLines = proposed;
+  if (job && job.id) state.alignJobId = job.id;
+  if (proposed.length && job.status === "done") {
+    setLyricsSource("proposed");
+  } else {
+    syncLyricsSourceBar();
+  }
 }
 
 function applyAlignJob(job) {
@@ -1510,7 +1584,17 @@ function applyAlignJob(job) {
   const active = job.status === "queued" || job.status === "extracting" || job.status === "aligning";
   alignBusy(active);
   if (job.status === "done") {
-    setStatus("previewStatus", job.message || "Whisper timing applied. Review preview before completing.", false, true);
+    takeProposedFromJob(job);
+    setStatus(
+      "previewStatus",
+      job.message || "Proposed times ready. Switch overlay to compare, then Apply.",
+      false,
+      true
+    );
+  } else if (job.status === "applied") {
+    state.proposedLines = [];
+    syncLyricsSourceBar();
+    setStatus("previewStatus", job.message || "Proposed times applied.", false, true);
   } else if (job.status === "error") {
     setStatus("previewStatus", job.message || "Whisper alignment failed", true);
   } else {
@@ -1525,9 +1609,8 @@ function pollAlign(jobId) {
     try {
       const job = await api(`/api/align/${jobId}`);
       applyAlignJob(job);
-      if (job.status === "done") {
+      if (job.status === "done" || job.status === "applied") {
         stopAlignPoll();
-        await reloadPreviewAfterAlign();
       } else if (job.status === "error") {
         stopAlignPoll();
       }
@@ -1555,6 +1638,38 @@ async function resumeAlignJob(trackId) {
   }
 }
 
+$("btnLyricsExisting")?.addEventListener("click", () => setLyricsSource("existing"));
+$("btnLyricsProposed")?.addEventListener("click", () => {
+  if (!(state.proposedLines || []).length) {
+    setStatus("previewStatus", "No proposed API lyrics yet. Run Auto-time first.", true);
+    return;
+  }
+  setLyricsSource("proposed");
+});
+$("btnApplyProposed")?.addEventListener("click", async () => {
+  if (!state.alignJobId) {
+    setStatus("previewStatus", "No proposed result to apply.", true);
+    return;
+  }
+  try {
+    const data = await api(`/api/align/${state.alignJobId}/apply`, { method: "POST", body: {} });
+    const job = data.job || {};
+    const lines = job.proposed || state.proposedLines || [];
+    state.existingLines = lines;
+    state.proposedLines = [];
+    state.lyricsSource = "existing";
+    fillLyricsEditors(lines);
+    applyPreviewLines(lines);
+    setOffset(0);
+    syncLyricsSourceBar();
+    setStatus("previewStatus", job.message || "Applied proposed times to existing lyrics.", false, true);
+    await refreshTracks();
+    await refreshLyrics();
+  } catch (e) {
+    setStatus("previewStatus", e.message, true);
+  }
+});
+
 $("btnAutoTime").addEventListener("click", async () => {
   if (!state.selectedTrackId) {
     setStatus("previewStatus", "Select a track first.", true);
@@ -1572,7 +1687,10 @@ $("btnAutoTime").addEventListener("click", async () => {
   setAlignProgress(0);
   setStatus("previewStatus", "Starting Whisper alignment…");
   try {
-    const data = await api(`/api/tracks/${state.selectedTrackId}/align`, { method: "POST", body: {} });
+    const data = await api(`/api/tracks/${state.selectedTrackId}/align`, {
+      method: "POST",
+      body: selectedAlignerPayload(),
+    });
     applyAlignJob(data.job);
     if (data.job && data.job.id) pollAlign(data.job.id);
   } catch (e) {
@@ -1760,6 +1878,7 @@ function setStatus(id, msg, isError = false, isOk = false) {
   try {
     const health = await api("/api/health");
     state.whisper = health.whisper || null;
+    fillAlignerSelect(state.whisper);
     const btn = $("btnAutoTime");
     if (btn && state.whisper && state.whisper.configured === false) {
       btn.title = "WHISPER_URL is not set on the karaoke server";

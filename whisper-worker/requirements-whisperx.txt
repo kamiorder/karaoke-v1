@@ -1,0 +1,3 @@
+# Optional. Official Genius lines are force-aligned to the audio.
+# faster-whisper stays installed and is the fallback.
+whisperx

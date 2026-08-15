@@ -102,6 +102,7 @@ def _init_schema(conn: sqlite3.Connection) -> None:
             message TEXT NOT NULL DEFAULT '',
             matched INTEGER,
             unmatched INTEGER,
+            proposed_json TEXT,
             created_at REAL NOT NULL,
             updated_at REAL NOT NULL
         );
@@ -119,6 +120,12 @@ def _init_schema(conn: sqlite3.Connection) -> None:
         );
         """
     )
+    cols = {
+        row[1]
+        for row in conn.execute("PRAGMA table_info(align_jobs)").fetchall()
+    }
+    if "proposed_json" not in cols:
+        conn.execute("ALTER TABLE align_jobs ADD COLUMN proposed_json TEXT")
     conn.commit()
 
 
@@ -818,6 +825,16 @@ def list_download_jobs() -> list[dict]:
 def _align_row(row: sqlite3.Row | None) -> dict | None:
     if row is None:
         return None
+    proposed: list = []
+    keys = row.keys()
+    raw = row["proposed_json"] if "proposed_json" in keys else None
+    if raw:
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                proposed = parsed
+        except json.JSONDecodeError:
+            proposed = []
     return {
         "id": row["id"],
         "track_id": row["track_id"],
@@ -826,6 +843,7 @@ def _align_row(row: sqlite3.Row | None) -> dict | None:
         "message": row["message"] or "",
         "matched": row["matched"],
         "unmatched": row["unmatched"],
+        "proposed": proposed,
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -883,13 +901,16 @@ def update_align_job(job_id: str, **fields: Any) -> dict | None:
         for k, v in fields.items():
             if k in ("status", "progress", "message", "matched", "unmatched") and v is not None:
                 j[k] = v
+            if k == "proposed":
+                j["proposed"] = v if isinstance(v, list) else []
         j["updated_at"] = time.time()
+        proposed_json = json.dumps(j.get("proposed") or [], ensure_ascii=False)
         with conn:
             conn.execute(
                 """
                 UPDATE align_jobs SET
                     status = ?, progress = ?, message = ?, matched = ?, unmatched = ?,
-                    updated_at = ?
+                    proposed_json = ?, updated_at = ?
                 WHERE id = ?
                 """,
                 (
@@ -898,6 +919,7 @@ def update_align_job(job_id: str, **fields: Any) -> dict | None:
                     j["message"] or "",
                     j["matched"],
                     j["unmatched"],
+                    proposed_json,
                     j["updated_at"],
                     job_id,
                 ),

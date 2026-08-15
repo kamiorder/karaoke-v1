@@ -419,6 +419,31 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   width: auto;
   white-space: nowrap;
 }
+.aligner-pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.aligner-pick select {
+  min-width: 220px;
+  max-width: 320px;
+  padding: 8px 10px;
+  font-size: 0.9rem;
+}
+.lyrics-source-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.lyrics-source-bar button.is-on {
+  border-color: var(--accent, #38bdf8);
+  color: var(--text);
+}
 .track-lyrics-edit {
   margin-top: 16px;
   padding-top: 16px;

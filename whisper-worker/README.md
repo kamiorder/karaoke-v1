@@ -13,7 +13,9 @@ Copy this folder onto the GPU machine.
 
 That creates `.venv`, installs `faster-whisper` (and CUDA 12 DLLs on Windows), then listens on `0.0.0.0:8090` with `large-v3` on CUDA.
 
-Optional: copy `env.example` to `.env` in this folder to set `WHISPER_TOKEN` or override model/device.
+If WhisperX can be imported (or `./run.sh` / `.\run.ps1` can `pip install whisperx`), official Genius lines are **force-aligned** to the audio for tighter times. faster-whisper stays installed and is the automatic fallback. Set `WHISPER_ALIGNER=whisper` in `.env` to keep the old path only.
+
+Optional: copy `env.example` to `.env` in this folder to set `WHISPER_TOKEN` or override model/device/aligner.
 
 `cublas64_12.dll is not found` means CUDA 12 runtime DLLs are missing. `run.ps1` / `run.sh` already try to `pip install nvidia-cublas-cu12 nvidia-cudnn-cu12==9.*`. If that failed, run it once by hand or install [CUDA Toolkit 12.x](https://developer.nvidia.com/cuda-downloads). A game driver is not enough. CUDA 13-only installs do not provide `cublas64_12.dll`.
 
@@ -40,7 +42,7 @@ WHISPER_TOKEN=pick-a-secret
 
 ## API
 
-`GET /v1/health` → `{ ok, status, model, device }`
+`GET /v1/health` → `{ ok, status, model, device, aligner, whisperx }`
 
 `POST /v1/align` `multipart/form-data`
 
@@ -56,5 +58,5 @@ One job at a time. A second request gets `429` until the first finishes.
 
 - CPU works but a 3–5 minute song can take several minutes. GPU is much faster.
 - Random `GET /` or `/cgi/…` 404s in the log are other LAN devices probing the port. Harmless if `WHISPER_TOKEN` is set.
-- Alignment is a first pass. Review in Admin preview before marking Completed.
-- To upgrade later (e.g. WhisperX), keep this `/v1/align` contract so the karaoke app does not change.
+- Alignment is assistive. Review in Admin preview before marking Completed.
+- `WHISPER_ALIGNER=auto` (default): WhisperX force-align of official lyrics when installed, else faster-whisper. Karaoke `/v1/align` contract does not change.
