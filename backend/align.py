@@ -167,7 +167,9 @@ def _apply_times(original: list[dict], timed: list) -> list[dict]:
                 except (TypeError, ValueError):
                     t = None
         out.append({"time": t, "text": text})
-    return out
+    from cues import apply_cues
+
+    return apply_cues(out)
 
 
 def _run_align(job_id: str, track_id: str) -> None:

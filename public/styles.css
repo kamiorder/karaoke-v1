@@ -267,13 +267,52 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 }
 .lyrics-overlay .line.active {
   opacity: 1;
-  color: var(--lyric);
+  color: var(--voice, var(--lyric));
   font-weight: 700;
   transform: scale(1.04);
+}
+.lyrics-overlay .line.active.is-parts[style*="--voice-2"] {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--voice) 18%, transparent), color-mix(in srgb, var(--voice-2) 18%, transparent));
+  border-radius: 10px;
+  padding: 2px 10px;
 }
 .lyrics-overlay .line.prev, .lyrics-overlay .line.next {
   opacity: 0.55;
   font-size: clamp(0.9rem, 2vw, 1.2rem);
+}
+.lyrics-overlay .voice-tag,
+.lyrics-overlay .overlay-now {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: center;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.voice-chip {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--voice, #fde68a);
+  border: 1px solid color-mix(in srgb, var(--voice, #fde68a) 70%, #000);
+  background: color-mix(in srgb, var(--voice, #fde68a) 18%, transparent);
+  border-radius: 999px;
+  padding: 2px 8px;
+  line-height: 1.3;
+}
+.voice-chip.is-crowd,
+.lyrics-overlay .overlay-now.is-crowd .voice-chip {
+  color: #86efac;
+  --voice: #86efac;
+}
+.lyrics-overlay .overlay-now.voice-switch {
+  animation: voice-switch 0.35s ease;
+}
+@keyframes voice-switch {
+  from { transform: translateY(6px); opacity: 0; }
+  to { transform: none; opacity: 1; }
 }
 /* VLC-style timeline: full-width bar, current left / remaining right */
 .seek-row {
@@ -459,11 +498,42 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   border-color: var(--lyric);
   background: #2a3a3a;
 }
+.split-lyric-row .lyric-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
 .split-lyric-row input[type="text"] {
   width: 100%;
   margin: 0;
   padding: 8px 10px;
   font-size: 0.9rem;
+}
+.split-lyric-row .voice-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  padding: 0 4px;
+}
+.split-lyric-row .voice-section {
+  font-size: 0.68rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.split-lyric-row.is-cue {
+  background: #1b2430;
+  border-color: #334155;
+}
+.split-lyric-row.is-cue .split-text {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.85rem;
+  color: #cbd5e1;
+}
+.split-lyric-row.is-cue .split-time:disabled {
+  opacity: 0.4;
 }
 .split-lyric-row .split-time {
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;

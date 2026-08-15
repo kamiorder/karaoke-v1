@@ -522,10 +522,12 @@ def update_lyrics(
         new_artist = artist if artist is not None else row["artist"]
         new_raw = raw_text if raw_text is not None else row["raw_text"]
         if lines is not None:
-            new_lines = lines
-            line_count = len(lines)
-            has_timing = 1 if any(l.get("time") is not None for l in lines) else 0
-            lines_json = json.dumps(lines, ensure_ascii=False)
+            from cues import apply_cues
+
+            new_lines = apply_cues(lines)
+            line_count = len(new_lines)
+            has_timing = 1 if any(l.get("time") is not None for l in new_lines) else 0
+            lines_json = json.dumps(new_lines, ensure_ascii=False)
         else:
             line_count = row["line_count"]
             has_timing = row["has_timing"]
@@ -563,12 +565,14 @@ def load_lyrics_content(lyrics_id: str) -> dict | None:
             lines = json.loads(row["lines_json"] or "[]")
         except json.JSONDecodeError:
             lines = []
+        from cues import apply_cues
+
         return {
             "id": row["id"],
             "title": row["title"],
             "artist": row["artist"] or "",
             "source_url": row["source_url"] or "",
-            "lines": lines,
+            "lines": apply_cues(lines),
             "raw_text": row["raw_text"] or "",
         }
 

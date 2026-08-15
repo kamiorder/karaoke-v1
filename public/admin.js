@@ -5,6 +5,8 @@ import {
   renderOverlay,
   bindSeekTimeline,
   lyricSkipTarget,
+  applyCues,
+  voicePalette,
 } from "./common.js";
 
 const state = {
@@ -374,10 +376,8 @@ function parseEditorText(text) {
     }
   }
   // If any LRC tags present, leave untimed lines as null times (section headers ok)
-  if (!anyTimed) {
-    return lines.map((l) => ({ time: null, text: l.text }));
-  }
-  return lines;
+  const parsed = anyTimed ? lines : lines.map((l) => ({ time: null, text: l.text }));
+  return applyCues(parsed);
 }
 
 function linesToSplitRows(lines) {
@@ -399,7 +399,7 @@ function splitRowsToLines(rootEl) {
     if (!text) continue;
     lines.push({ time: parseLrcStamp(timeStr), text });
   }
-  return lines;
+  return applyCues(lines);
 }
 
 function splitRowsToEditorText(rootEl) {
@@ -571,7 +571,10 @@ function makeSplitRow(timeStr = "", text = "") {
   row.innerHTML = `
     <button type="button" class="drag-handle" title="Drag to reorder" aria-label="Drag to reorder">⠿</button>
     <input type="text" class="split-time" placeholder="mm:ss.xx" value="${escapeHtml(timeStr)}" spellcheck="false" title="Change time: later rows shift by the same amount" />
-    <input type="text" class="split-text" placeholder="Lyric line" value="${escapeHtml(text)}" />
+    <div class="lyric-cell">
+      <input type="text" class="split-text" placeholder="Lyric or [who sings]" value="${escapeHtml(text)}" />
+      <div class="voice-meta" hidden></div>
+    </div>
     <div class="row-actions">
       <button type="button" class="btn-row-up" title="Move up" aria-label="Move up">↑</button>
       <button type="button" class="btn-row-down" title="Move down" aria-label="Move down">↓</button>
@@ -592,11 +595,55 @@ function makeSplitRow(timeStr = "", text = "") {
   row.querySelector(".btn-row-up").addEventListener("click", () => moveSplitRow(row, -1));
   row.querySelector(".btn-row-down").addEventListener("click", () => moveSplitRow(row, 1));
   row.querySelector(".split-text").addEventListener("input", () => {
-    pushLivePreviewFromSplitRoot(rowRoot(row));
+    const root = rowRoot(row);
+    paintSplitCueChrome(root);
+    pushLivePreviewFromSplitRoot(root);
   });
   bindSplitRowDrag(row);
   bindSplitTimeCascade(row);
   return row;
+}
+
+function paintCueRow(row, line, palette) {
+  if (!row) return;
+  const cue = !!(line && line.cue);
+  row.classList.toggle("is-cue", cue);
+  const timeInput = row.querySelector(".split-time");
+  if (timeInput) {
+    timeInput.disabled = cue;
+    timeInput.title = cue
+      ? "Cue lines ([who] / [section]) are not timed"
+      : "Change time: later rows shift by the same amount";
+    if (cue) timeInput.value = "";
+  }
+  const meta = row.querySelector(".voice-meta");
+  if (!meta) return;
+  const chips = (line?.voices || [])
+    .map((name) => {
+      const info = palette?.get(name);
+      const color = info?.color || "#fde68a";
+      const crowd = info?.crowd ? " is-crowd" : "";
+      return `<span class="voice-chip${crowd}" style="--voice:${color}">${escapeHtml(name)}</span>`;
+    })
+    .join("");
+  const section = cue && line.section ? `<span class="voice-section">${escapeHtml(line.section)}</span>` : "";
+  const prefix = cue ? `<span class="voice-section">cue</span>` : "";
+  meta.innerHTML = `${prefix}${section}${chips}`;
+  meta.hidden = !meta.innerHTML;
+  meta.classList.toggle("is-crowd", line?.voice_kind === "crowd");
+}
+
+function paintSplitCueChrome(rootEl) {
+  const root = typeof rootEl === "string" ? $(rootEl) : rootEl;
+  if (!root) return;
+  const rows = [...root.querySelectorAll(".split-lyric-row")];
+  const raw = rows.map((row) => ({
+    time: parseLrcStamp(row.querySelector(".split-time")?.value ?? ""),
+    text: (row.querySelector(".split-text")?.value ?? "").trim(),
+  }));
+  const lines = applyCues(raw);
+  const palette = voicePalette(lines);
+  rows.forEach((row, i) => paintCueRow(row, lines[i], palette));
 }
 
 function renderSplitFromLines(lines, rootId) {
@@ -607,12 +654,14 @@ function renderSplitFromLines(lines, rootId) {
   if (!rows.length) {
     root.appendChild(makeSplitRow());
     updateSplitRowMoveButtons(root);
+    paintSplitCueChrome(root);
     return;
   }
   for (const r of rows) {
     root.appendChild(makeSplitRow(r.timeStr, r.text));
   }
   updateSplitRowMoveButtons(root);
+  paintSplitCueChrome(root);
 }
 
 function syncLyricsEditModeUi(which) {
@@ -724,6 +773,7 @@ function editorWhichForSplitRoot(root) {
 }
 
 function pushLivePreviewFromSplitRoot(root) {
+  paintSplitCueChrome(root);
   const which = editorWhichForSplitRoot(root);
   if (which) pushLivePreview(which);
 }

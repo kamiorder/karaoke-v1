@@ -1,5 +1,9 @@
 /** Shared helpers for Admin and User UIs */
 
+import { applyCues, isCueLine, voicePalette, voicesKey } from "./cues.js";
+
+export { applyCues, formatVoices, isCueLine, voicePalette, voicesKey } from "./cues.js";
+
 export async function api(path, options = {}) {
   const opts = { ...options };
   opts.headers = { ...(options.headers || {}) };
@@ -119,6 +123,7 @@ export function bindSeekTimeline(video, seek, currentEl, remainingEl) {
 export function activeLyricIndex(lines, t, offset = 0) {
   let idx = -1;
   for (let i = 0; i < lines.length; i++) {
+    if (lines[i].cue || isCueLine(lines[i].text)) continue;
     const lt = lines[i].time;
     if (lt == null) continue;
     if (t >= lt + offset) idx = i;
@@ -134,6 +139,7 @@ export function activeLyricIndex(lines, t, offset = 0) {
 export function timedLyricCues(lines, offset = 0) {
   const cues = [];
   for (let i = 0; i < (lines || []).length; i++) {
+    if (lines[i].cue || isCueLine(lines[i].text)) continue;
     const lt = lines[i].time;
     if (lt == null || !Number.isFinite(lt)) continue;
     cues.push({ index: i, time: lt + offset, text: lines[i].text || "" });
@@ -173,26 +179,86 @@ export function lyricSkipTarget(lines, currentTime, offset = 0, direction = 1) {
 /**
  * Render a small window of lyrics around the active line into overlayEl.
  */
+function nearestSingable(lines, from, dir) {
+  let i = from + dir;
+  while (i >= 0 && i < lines.length) {
+    if (!lines[i].cue && !isCueLine(lines[i].text)) return i;
+    i += dir;
+  }
+  return -1;
+}
+
+function voiceChipsHtml(voices, palette, extraClass = "") {
+  const names = voices || [];
+  if (!names.length) return "";
+  const chips = names
+    .map((name) => {
+      const info = palette.get(name);
+      const color = info?.color || "#fde68a";
+      const crowd = info?.crowd ? " is-crowd" : "";
+      return `<span class="voice-chip${crowd}" style="--voice:${color}">${escapeHtml(name)}</span>`;
+    })
+    .join("");
+  return `<div class="voice-tag ${extraClass}">${chips}</div>`;
+}
+
+function lineVoiceStyle(line, palette) {
+  const names = line?.voices || [];
+  if (!names.length) return "";
+  const c1 = palette.get(names[0])?.color;
+  const c2 = names[1] ? palette.get(names[1])?.color : null;
+  if (!c1) return "";
+  return `--voice:${c1}${c2 ? `;--voice-2:${c2}` : ""}`;
+}
+
+function overlayLineHtml(line, cls, palette, showChips) {
+  const kind = line?.voice_kind || "";
+  const style = lineVoiceStyle(line, palette);
+  const chips = showChips ? voiceChipsHtml(line?.voices, palette) : "";
+  return `<div class="line ${cls}${kind ? ` is-${kind}` : ""}"${style ? ` style="${style}"` : ""}>${chips}${escapeHtml(line?.text || "")}</div>`;
+}
+
+/**
+ * Render lyrics around the active line. Voice colors come from this song’s
+ * [bracket] names and update only when the line or singer changes.
+ */
 export function renderOverlay(overlayEl, lines, activeIndex) {
   if (!overlayEl) return;
-  if (!lines || lines.length === 0) {
+  const annotated = applyCues(lines || []);
+  if (!annotated.length) {
     overlayEl.innerHTML = `<div class="line active">No lyrics</div>`;
+    overlayEl.dataset.stamp = "";
     return;
   }
-  // Show prev / active / next singable-ish lines
-  const windowSize = 1;
+  const palette = voicePalette(annotated);
   let html = "";
+  let nowLine = null;
   if (activeIndex < 0) {
-    const first = lines.find((l) => l.time != null) || lines[0];
-    html = `<div class="line next">${escapeHtml(first?.text || "…")}</div>`;
+    const firstIdx = annotated.findIndex((l) => l.time != null && !l.cue && !isCueLine(l.text));
+    nowLine = firstIdx >= 0 ? annotated[firstIdx] : annotated.find((l) => !l.cue) || annotated[0];
+    html = overlayLineHtml(nowLine, "next", palette, false);
   } else {
-    for (let i = activeIndex - windowSize; i <= activeIndex + windowSize; i++) {
-      if (i < 0 || i >= lines.length) continue;
-      const cls = i === activeIndex ? "active" : i < activeIndex ? "prev" : "next";
-      html += `<div class="line ${cls}">${escapeHtml(lines[i].text)}</div>`;
-    }
+    nowLine = annotated[activeIndex] || null;
+    const prev = nearestSingable(annotated, activeIndex, -1);
+    const next = nearestSingable(annotated, activeIndex, 1);
+    if (prev >= 0) html += overlayLineHtml(annotated[prev], "prev", palette, false);
+    html += overlayLineHtml(nowLine, "active", palette, false);
+    if (next >= 0) html += overlayLineHtml(annotated[next], "next", palette, false);
   }
-  overlayEl.innerHTML = html;
+
+  const key = voicesKey(nowLine?.voices);
+  const stamp = `${activeIndex}|${key}|${nowLine?.text || ""}`;
+  const switched = overlayEl.dataset.voiceKey !== key;
+  if (overlayEl.dataset.stamp === stamp && !switched) return;
+  overlayEl.dataset.stamp = stamp;
+  overlayEl.dataset.voiceKey = key;
+
+  const now = voiceChipsHtml(
+    nowLine?.voices,
+    palette,
+    `overlay-now${nowLine?.voice_kind ? ` is-${nowLine.voice_kind}` : ""}${switched ? " voice-switch" : ""}`
+  );
+  overlayEl.innerHTML = `${now}${html}`;
 }
 
 export function bindPlayerControls({

@@ -37,6 +37,7 @@ Build a karaoke system where:
 - Prefer timed lyrics if available; otherwise plain lyrics that can later be timed
 - Store lyrics linked to a song identity
 - Allow manual correction / editing of fetched lyrics
+- Treat full-line square brackets as **cues**, not sung text: `[Verse 1: Ruka, Asa]`, `[All]`, `[Crowd]`. They say **who** sings the lines that follow (duet parts, crowd, etc.). Overlay skips cue lines and can show the current voice. A later karaoke-style display will restyle these parts.
 
 ### 3. Admin – Match & Complete
 - UI to pair a downloaded MV with a lyrics set

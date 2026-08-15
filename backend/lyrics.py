@@ -8,6 +8,8 @@ from urllib.parse import quote_plus
 import requests
 from bs4 import BeautifulSoup
 
+from cues import apply_cues, is_cue_line
+
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -701,7 +703,12 @@ def join_lyric_fragments(lines: list[dict]) -> list[dict]:
             time = None
         if not text:
             continue
-        if out and _should_join_lyric(out[-1]["text"], text):
+        if (
+            out
+            and not is_cue_line(out[-1]["text"])
+            and not is_cue_line(text)
+            and _should_join_lyric(out[-1]["text"], text)
+        ):
             prev = out[-1]["text"]
             sep = "" if prev.endswith("(") or text[:1] in ")]},;:.!?" else " "
             out[-1]["text"] = (prev + sep + text).strip()
@@ -759,9 +766,9 @@ def _text_to_lines(raw_text: str) -> list[dict]:
         text = line.strip()
         if not text:
             continue
-        # Keep section headers like [Verse 1] as non-singable markers
+        # Keep [Verse 1: Name] / [All] as cue lines (who sings), not sung text
         lines.append({"time": None, "text": text})
-    return join_lyric_fragments(lines)
+    return apply_cues(join_lyric_fragments(lines))
 
 
 def lines_from_plain_text(text: str) -> list[dict]:
@@ -770,22 +777,20 @@ def lines_from_plain_text(text: str) -> list[dict]:
 
 def apply_even_timing(lines: list[dict], duration_sec: float, start: float = 0.0) -> list[dict]:
     """Optional helper: distribute untimed lines evenly across duration (admin can still offset)."""
-    singable = [l for l in lines if not (l.get("text", "").startswith("[") and l.get("text", "").endswith("]"))]
+    singable = [l for l in lines if not l.get("cue") and not is_cue_line(str(l.get("text") or ""))]
     if not singable or duration_sec <= 0:
         return lines
     step = max(0.5, (duration_sec - start) / max(len(singable), 1))
     t = start
     out = []
-    si = 0
     for l in lines:
         text = l.get("text", "")
-        if text.startswith("[") and text.endswith("]"):
-            out.append({"time": None, "text": text})
+        if l.get("cue") or is_cue_line(text):
+            out.append({**l, "time": None, "text": text})
         else:
-            out.append({"time": round(t, 3), "text": text})
+            out.append({**l, "time": round(t, 3), "text": text})
             t += step
-            si += 1
-    return out
+    return apply_cues(out)
 
 
 def parse_lrc(text: str) -> list[dict]:
@@ -793,8 +798,11 @@ def parse_lrc(text: str) -> list[dict]:
     lines = []
     regex = re.compile(r"\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\](.*)")
     for raw in text.splitlines():
-        m = regex.match(raw.strip())
+        stripped = raw.strip()
+        m = regex.match(stripped)
         if not m:
+            if is_cue_line(stripped):
+                lines.append({"time": None, "text": stripped})
             continue
         minutes = int(m.group(1))
         seconds = int(m.group(2))
@@ -804,5 +812,4 @@ def parse_lrc(text: str) -> list[dict]:
         content = m.group(4).strip()
         if content:
             lines.append({"time": time_s, "text": content})
-    lines.sort(key=lambda x: x["time"] if x["time"] is not None else 0)
-    return lines
+    return apply_cues(lines)
