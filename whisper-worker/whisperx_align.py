@@ -20,9 +20,13 @@ _models: dict[str, tuple[Any, Any]] = {}
 _import_error: str | None = None
 
 # pip install whisperx pulls the CPU torch wheel. WhisperX needs the CUDA build
-# on the GPU PC. Do not run this on the karaoke PC.
+# on the GPU PC. Do not run this on the karaoke PC. Use the venv python, not
+# system python. --force-reinstall is required: a newer CPU 2.8.0 will otherwise
+# block an older CUDA wheel.
+CUDA_TORCH_INDEX = "https://download.pytorch.org/whl/cu126"
 CUDA_TORCH_PIP = (
-    "torch torchaudio --index-url https://download.pytorch.org/whl/cu124"
+    "--upgrade --force-reinstall torch torchaudio "
+    f"--index-url {CUDA_TORCH_INDEX}"
 )
 
 
@@ -33,7 +37,8 @@ def _device() -> str:
 def cuda_torch_install_message() -> str:
     return (
         "Torch not compiled with CUDA enabled. "
-        "pip install whisperx pulled a CPU-only PyTorch. "
+        "pip install whisperx pulled a CPU-only PyTorch into .venv "
+        "(system python can still have CUDA — that is a different install). "
         "On the GPU PC (the 4060 Ti, not the karaoke PC), inside whisper-worker: "
         r".\.venv\Scripts\python.exe -m pip install " + CUDA_TORCH_PIP + " "
         "then restart .\\run.ps1"

@@ -22,10 +22,12 @@ If you still see `No module named 'whisperx'`, on the **GPU PC** (not the karaok
 .\run.ps1
 ```
 
-`Torch not compiled with CUDA enabled` means whisperx installed a CPU-only PyTorch. On the **GPU PC**:
+`Torch not compiled with CUDA enabled` means the **venv** has CPU-only PyTorch. System `python` can still print `CUDA Available: True` — that is a different install. On the **GPU PC**, force the CUDA wheel into `.venv`:
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu124
+.\.venv\Scripts\python.exe -m pip uninstall -y torch torchaudio torchvision
+.\.venv\Scripts\python.exe -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu126
+.\.venv\Scripts\python.exe -c "import torch; print(torch.__file__, torch.cuda.is_available(), torch.version.cuda)"
 .\run.ps1
 ```
 

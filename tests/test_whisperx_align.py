@@ -61,7 +61,9 @@ class WhisperXHelperTests(unittest.TestCase):
         msg = cuda_torch_install_message()
         self.assertIn("not compiled with CUDA", msg)
         self.assertIn("not the karaoke PC", msg)
-        self.assertIn("download.pytorch.org/whl/cu124", msg)
+        self.assertIn("download.pytorch.org/whl/cu126", msg)
+        self.assertIn("force-reinstall", msg)
+        self.assertIn("system python", msg)
 
 
 if __name__ == "__main__":

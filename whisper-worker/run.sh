@@ -58,17 +58,29 @@ if [[ "${WHISPER_ALIGNER}" == "whisperx" || "${WHISPER_ALIGNER}" == "auto" ]]; t
       echo "whisperx import OK"
     fi
   fi
-  # whisperx's pip package installs CPU torch. Reinstall the CUDA wheel on this GPU PC.
+  # whisperx's pip package installs CPU torch. A plain pip install will not
+  # replace a newer CPU wheel (e.g. 2.8.0). Uninstall, then install CUDA torch
+  # into THIS .venv (system python having CUDA does not help the worker).
   if [[ "${WHISPER_DEVICE}" == "cuda" ]] && "$py" -c "import whisperx" >/dev/null 2>&1; then
     if ! "$py" -c "import torch; raise SystemExit(0 if torch.cuda.is_available() else 1)" >/dev/null 2>&1; then
-      echo "whisperx is present, but PyTorch is CPU-only. Installing CUDA 12 torch…"
-      if ! "$py" -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu124 \
-        || ! "$py" -c "import torch; raise SystemExit(0 if torch.cuda.is_available() else 1)" >/dev/null 2>&1; then
-        echo "WARN: torch still has no CUDA. WhisperX stays off; faster-whisper still uses the GPU."
-        echo "  Fix on this GPU PC (not the karaoke PC):"
-        echo "  $py -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu124"
+      echo "whisperx is present, but $py has CPU-only torch. Installing CUDA torch into .venv…"
+      install_cuda_torch() {
+        echo "Replacing venv CPU torch with CUDA torch from $1 …"
+        "$py" -m pip uninstall -y torch torchaudio torchvision || true
+        "$py" -m pip install torch torchaudio --index-url "$1" || true
+      }
+      install_cuda_torch "https://download.pytorch.org/whl/cu126"
+      if ! "$py" -c "import torch; raise SystemExit(0 if torch.cuda.is_available() else 1)" >/dev/null 2>&1; then
+        install_cuda_torch "https://download.pytorch.org/whl/cu124"
+      fi
+      if "$py" -c "import torch; raise SystemExit(0 if torch.cuda.is_available() else 1)" >/dev/null 2>&1; then
+        echo "torch CUDA OK ($py)"
       else
-        echo "torch CUDA OK"
+        echo "WARN: $py still has no CUDA. WhisperX stays off; faster-whisper still uses the GPU."
+        echo "  System python may already have CUDA — that is a different install."
+        echo "  Fix on this GPU PC, using the venv python:"
+        echo "  $py -m pip uninstall -y torch torchaudio torchvision"
+        echo "  $py -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu126"
       fi
     fi
   fi
