@@ -15,13 +15,44 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from align import align_lines
+from align import align_lines, is_nonsingable, is_section_header
 
 PORT = int(os.environ.get("PORT") or os.environ.get("WHISPER_PORT") or "8090")
 HOST = os.environ.get("HOST") or os.environ.get("WHISPER_HOST") or "0.0.0.0"
 TOKEN = (os.environ.get("WHISPER_TOKEN") or "").strip()
 
 _busy = threading.Lock()
+_CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
+
+
+def guess_language(lines: list) -> str | None:
+    """Hint English or Japanese when the official lyrics are clearly one-sided."""
+    latin = 0
+    cjk = 0
+    for raw in lines or []:
+        text = raw.get("text") if isinstance(raw, dict) else str(raw)
+        for ch in text or "":
+            if ("a" <= ch <= "z") or ("A" <= ch <= "Z"):
+                latin += 1
+            elif _CJK.match(ch):
+                cjk += 1
+    if latin + cjk < 24:
+        return None
+    if latin >= cjk * 2:
+        return "en"
+    if cjk >= latin * 2:
+        return "ja"
+    return None
+
+
+def lyrics_prompt(lines: list) -> str:
+    parts: list[str] = []
+    for raw in lines or []:
+        text = str(raw.get("text") if isinstance(raw, dict) else raw or "").strip()
+        if not text or is_section_header(text) or is_nonsingable(text):
+            continue
+        parts.append(text)
+    return "\n".join(parts)[:900]
 
 
 def json_response(handler: BaseHTTPRequestHandler, status: int, payload: dict) -> None:
@@ -133,10 +164,16 @@ class Handler(BaseHTTPRequestHandler):
             if not lyrics:
                 return json_response(self, 400, {"error": "lyrics list is empty"})
             language = (fields.get("language") or "").strip() or None
+            if not language:
+                language = guess_language(lyrics)
 
             import transcribe
 
-            sys.stderr.write("align: %d lyric lines, %d audio bytes\n" % (len(lyrics), len(audio)))
+            prompt = lyrics_prompt(lyrics)
+            sys.stderr.write(
+                "align: %d lyric lines, %d audio bytes, lang=%s, prompt_chars=%d\n"
+                % (len(lyrics), len(audio), language or "auto", len(prompt))
+            )
             if len(audio) < 1000:
                 return json_response(self, 400, {"error": f"audio too small ({len(audio)} bytes)"})
             suffix = ".wav" if audio.startswith(b"RIFF") else ".mp3"
@@ -144,7 +181,9 @@ class Handler(BaseHTTPRequestHandler):
             os.close(fd)
             Path(tmp_path).write_bytes(audio)
 
-            words, duration, detected = transcribe.transcribe_words(tmp_path, language=language)
+            words, duration, detected = transcribe.transcribe_words(
+                tmp_path, language=language, prompt=prompt
+            )
             if not words:
                 return json_response(
                     self,

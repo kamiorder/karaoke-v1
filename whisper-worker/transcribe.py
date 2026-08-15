@@ -146,13 +146,23 @@ def load_model() -> None:
 
 
 def _transcribe_once(
-    audio_path: str, language: str | None, vad: bool
+    audio_path: str,
+    language: str | None,
+    vad: bool,
+    prompt: str | None = None,
 ) -> tuple[list[dict], float, str | None, Any]:
+    # Music is not speech: VAD and the default no-speech gate drop sung lines.
+    # Lower those so quieter / less-clear vocals still produce word times.
     segments, info = _model.transcribe(
         audio_path,
         word_timestamps=True,
         language=language,
         vad_filter=vad,
+        initial_prompt=prompt or None,
+        no_speech_threshold=0.2,
+        log_prob_threshold=-1.2,
+        compression_ratio_threshold=2.8,
+        condition_on_previous_text=True,
     )
     words: list[dict] = []
     duration = 0.0
@@ -174,7 +184,14 @@ def _transcribe_once(
             text = (getattr(seg, "text", None) or "").strip()
             start = float(getattr(seg, "start", 0.0) or 0.0)
             end = float(getattr(seg, "end", start) or start)
-            toks = [t for t in re.findall(r"[A-Za-z0-9']+", text) if t]
+            toks = [
+                t
+                for t in re.findall(
+                    r"[A-Za-z0-9']+|[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]+",
+                    text,
+                )
+                if t
+            ]
             if not toks:
                 words.append({"word": "♪", "start": start, "end": max(end, start + 0.3)})
                 duration = max(duration, end)
@@ -189,7 +206,11 @@ def _transcribe_once(
     return words, duration, detected, info
 
 
-def transcribe_words(audio_path: str, language: str | None = None) -> tuple[list[dict], float, str | None]:
+def transcribe_words(
+    audio_path: str,
+    language: str | None = None,
+    prompt: str | None = None,
+) -> tuple[list[dict], float, str | None]:
     """
     Returns (words, duration_sec, detected_language).
     Each word: {word, start, end}.
@@ -197,10 +218,16 @@ def transcribe_words(audio_path: str, language: str | None = None) -> tuple[list
     load_model()
     assert _model is not None
     lang = (language or "").strip() or None
-    words, duration, detected, info = _transcribe_once(audio_path, lang, vad=True)
+    hint = (prompt or "").strip() or None
+    # VAD on music often keeps a few spoken-like seconds and drops the rest
+    # of the singing — that is why only one or two lyric lines get times.
+    words, duration, detected, info = _transcribe_once(
+        audio_path, lang, vad=False, prompt=hint
+    )
     if not words:
-        # VAD sometimes eats sung vocals; retry without it
-        words, duration, detected, info = _transcribe_once(audio_path, lang, vad=False)
+        words, duration, detected, info = _transcribe_once(
+            audio_path, lang, vad=True, prompt=hint
+        )
     info_dur = getattr(info, "duration", None)
     if info_dur:
         duration = max(duration, float(info_dur))

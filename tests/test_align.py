@@ -220,6 +220,34 @@ class AlignTests(unittest.TestCase):
         if timed[2]["time"] is not None:
             self.assertNotAlmostEqual(timed[2]["time"], 20.6, places=1)
 
+    def test_tokenize_keeps_japanese(self) -> None:
+        self.assertEqual(tokenize("おはようございます"), ["おはようございます"])
+        self.assertTrue(tokenize("山口 go bananas"))
+
+    def test_blurry_words_still_time_main_line(self) -> None:
+        """Slightly wrong Whisper tokens should still lock onto the official line."""
+        lines = [
+            {"text": "I woke up in Tokyo, Tokyo, Tokyo", "time": None},
+            {"text": "(Everybody rock and roll, lost in Tokyo)", "time": None},
+            {"text": "Ding-dong, ding-dong", "time": None},
+        ]
+        words = words_from(
+            ("woke", 8.0),
+            ("up", 8.3),
+            ("in", 8.6),
+            ("tokyoo", 8.9),
+            ("tokyo", 9.3),
+            ("tokyo", 9.7),
+            ("ding", 20.0),
+            ("dong", 20.3),
+            ("ding", 20.6),
+            ("dong", 20.9),
+        )
+        timed = align_lines(lines, words)["lines"]
+        self.assertAlmostEqual(timed[0]["time"], 8.0)
+        self.assertIsNone(timed[1]["time"])
+        self.assertAlmostEqual(timed[2]["time"], 20.0)
+
     def test_heard_backing_ooh_still_matches(self) -> None:
         lines = [
             {"text": "(Ooh, give you up)", "time": None},
