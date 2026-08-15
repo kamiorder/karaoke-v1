@@ -42,20 +42,25 @@ if (-not $env:WHISPER_MODEL) { $env:WHISPER_MODEL = "large-v3" }
 if (-not $env:WHISPER_COMPUTE_TYPE) { $env:WHISPER_COMPUTE_TYPE = "float16" }
 if (-not $env:WHISPER_ALIGNER) { $env:WHISPER_ALIGNER = "auto" }
 
+function Test-WhisperX([string]$python) {
+  & $python -c "import whisperx" 2>$null | Out-Null
+  return ($LASTEXITCODE -eq 0)
+}
+
 if ($env:WHISPER_ALIGNER -eq "whisperx" -or $env:WHISPER_ALIGNER -eq "auto") {
-  $hasX = $false
-  try {
-    & $py -c "import whisperx" | Out-Null
-    if ($LASTEXITCODE -eq 0) { $hasX = $true }
-  } catch {
-    $hasX = $false
-  }
-  if (-not $hasX) {
-    Write-Host "Installing optional whisperx (force-align official lyrics)…"
-    try {
-      & $py -m pip install -r requirements-whisperx.txt
-    } catch {
-      Write-Host "whisperx install failed; faster-whisper fallback stays."
+  if (-not (Test-WhisperX $py)) {
+    Write-Host "Installing whisperx into .venv (this can take several minutes)…"
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    & $py -m pip install -U pip
+    & $py -m pip install -r requirements-whisperx.txt
+    $ErrorActionPreference = $prev
+    if (Test-WhisperX $py) {
+      Write-Host "whisperx import OK"
+    } else {
+      Write-Host "WARN: still no module whisperx. Worker will start with faster-whisper."
+      Write-Host "  Fix: $py -m pip install whisperx"
+      Write-Host "  then restart this script."
     }
   }
 }

@@ -17,13 +17,28 @@ _lock = threading.Lock()
 _models: dict[str, tuple[Any, Any]] = {}
 
 
+_import_error: str | None = None
+
+
 def available() -> bool:
+    global _import_error
     try:
         import whisperx  # noqa: F401
 
+        _import_error = None
         return True
-    except Exception:
+    except Exception as e:
+        _import_error = str(e)
         return False
+
+
+def missing_message() -> str:
+    detail = _import_error or "No module named 'whisperx'"
+    return (
+        f"{detail}. Install on the GPU PC inside whisper-worker: "
+        r'.\.venv\Scripts\python.exe -m pip install -U pip whisperx '
+        "then restart .\\run.ps1 (Linux: .venv/bin/python -m pip install whisperx && ./run.sh)."
+    )
 
 
 def official_texts(lines: list) -> list[str]:

@@ -53,10 +53,7 @@ def resolve(request_aligner: str | None) -> str:
     if raw in ("whisper", "faster-whisper", "fw"):
         return "whisper"
     if raw in ("whisperx", "x"):
-        if whisperx_ok():
-            return "whisperx"
-        sys.stderr.write("Requested WhisperX but it is not installed; using faster-whisper.\n")
-        return "whisper"
+        return "whisperx"
     return preferred()
 
 

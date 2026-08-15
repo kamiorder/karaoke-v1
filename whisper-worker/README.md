@@ -13,7 +13,14 @@ Copy this folder onto the GPU machine.
 
 That creates `.venv`, installs `faster-whisper` (and CUDA 12 DLLs on Windows), then listens on `0.0.0.0:8090` with `large-v3` on CUDA.
 
-If WhisperX can be imported (or `./run.sh` / `.\run.ps1` can `pip install whisperx`), official Genius lines are **force-aligned** to the audio for tighter times. faster-whisper stays installed and is the automatic fallback. Set `WHISPER_ALIGNER=whisper` in `.env` to keep the old path only.
+If WhisperX can be imported, official Genius lines are **force-aligned** to the audio for tighter times. `.\run.ps1` / `./run.sh` try to `pip install whisperx` into `.venv`. If you still see `No module named 'whisperx'`, run it by hand in this folder:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -U pip whisperx
+.\run.ps1
+```
+
+faster-whisper stays installed. Pick a Whisper size in Admin if WhisperX is not available. Set `WHISPER_ALIGNER=whisper` in `.env` to skip WhisperX entirely.
 
 Optional: copy `env.example` to `.env` in this folder to set `WHISPER_TOKEN` or override model/device/aligner.
 

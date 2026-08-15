@@ -52,6 +52,7 @@ def probe_worker() -> dict:
             "status": data.get("status"),
             "aligner": data.get("aligner"),
             "whisperx": data.get("whisperx"),
+            "whisperx_error": data.get("whisperx_error"),
             "options": data.get("options") or [],
         }
     except Exception as e:

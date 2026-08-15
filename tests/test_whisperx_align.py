@@ -50,7 +50,8 @@ class WhisperXHelperTests(unittest.TestCase):
         self.assertEqual(preferred(), "whisper")
         self.assertEqual(requested(), "whisper")
         self.assertEqual(resolve("whisper"), "whisper")
-        self.assertEqual(resolve("whisperx"), "whisper")
+        # Explicit request stays whisperx so the worker can return a 422 + install hint
+        self.assertEqual(resolve("whisperx"), "whisperx")
 
 
 if __name__ == "__main__":

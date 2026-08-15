@@ -149,6 +149,7 @@ class Handler(BaseHTTPRequestHandler):
                 "device": info.get("device") or xinfo.get("device"),
                 "aligner": aligner,
                 "whisperx": xinfo.get("available"),
+                "whisperx_error": None if xinfo.get("available") else whisperx_align.missing_message(),
                 "options": aligner_options(),
                 "error": None if ready else info.get("error"),
             },
@@ -206,6 +207,12 @@ class Handler(BaseHTTPRequestHandler):
             detected = language
             used = aligner
             if aligner == "whisperx":
+                if not whisperx_align.available():
+                    return json_response(
+                        self,
+                        422,
+                        {"error": whisperx_align.missing_message()},
+                    )
                 try:
                     words, duration, detected = whisperx_align.align_official(
                         tmp_path, lyrics, language

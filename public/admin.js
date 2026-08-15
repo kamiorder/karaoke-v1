@@ -1879,6 +1879,9 @@ function setStatus(id, msg, isError = false, isOk = false) {
     const health = await api("/api/health");
     state.whisper = health.whisper || null;
     fillAlignerSelect(state.whisper);
+    if (state.whisper && state.whisper.whisperx === false && state.whisper.whisperx_error) {
+      console.warn(state.whisper.whisperx_error);
+    }
     const btn = $("btnAutoTime");
     if (btn && state.whisper && state.whisper.configured === false) {
       btn.title = "WHISPER_URL is not set on the karaoke server";

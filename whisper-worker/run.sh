@@ -49,8 +49,14 @@ export WHISPER_ALIGNER="${WHISPER_ALIGNER:-auto}"
 
 if [[ "${WHISPER_ALIGNER}" == "whisperx" || "${WHISPER_ALIGNER}" == "auto" ]]; then
   if ! "$py" -c "import whisperx" >/dev/null 2>&1; then
-    echo "Installing optional whisperx (force-align official lyrics)…"
-    "$py" -m pip install -r requirements-whisperx.txt || echo "whisperx install failed; faster-whisper fallback stays."
+    echo "Installing whisperx into .venv (this can take several minutes)…"
+    "$py" -m pip install -U pip || true
+    if ! "$py" -m pip install -r requirements-whisperx.txt || ! "$py" -c "import whisperx" >/dev/null 2>&1; then
+      echo "WARN: still no module whisperx. Worker will start with faster-whisper."
+      echo "  Fix: $py -m pip install whisperx"
+    else
+      echo "whisperx import OK"
+    fi
   fi
 fi
 
