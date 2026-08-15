@@ -2,6 +2,7 @@
 
 Never rewrites line text. Section headers like [Chorus] stay untimed.
 Repeated choruses are handled by walking the word stream in order.
+Backing / parenthetical lines must not steal the next sung line.
 """
 
 from __future__ import annotations
@@ -12,13 +13,45 @@ from typing import Any
 
 _SECTION = re.compile(r"^\[.*\]$")
 _TOKEN = re.compile(r"[a-z0-9]+")
+_VOCABLE = re.compile(r"^(ooh+|oh+|ah+|uh+|hmm+|mm+|la+|na+|yeah|yea|yo|hey|ho+|woo+)$")
+
+# Whisper writes "ooo" / "oh" for backing "Ooh"
+_VOCABLE_CANON = {
+    "oh": "ooh",
+    "ohh": "ooh",
+    "ooo": "ooh",
+    "oooo": "ooh",
+    "oooh": "ooh",
+    "oohh": "ooh",
+}
 
 # First window at/above this ratio is accepted (earliest match wins).
 _MIN_RATIO = 0.55
+# A window that drops the line's first token must be almost exact.
+_MISSING_FIRST_RATIO = 0.92
+# How many later singable lines can veto a match that jumped into them.
+_LOOKAHEAD = 6
 
 
 def is_section_header(text: str) -> bool:
     return bool(_SECTION.match((text or "").strip()))
+
+
+def is_parenthetical(text: str) -> bool:
+    """Backing-vocal lines: (Ooh, give you up) or vocable-only."""
+    s = (text or "").strip()
+    if s.startswith("(") and s.endswith(")"):
+        return True
+    if s.startswith("*") and s.endswith("*"):
+        return True
+    toks = tokenize(s)
+    return bool(toks) and all(_VOCABLE.match(t) for t in toks)
+
+
+def is_nonsingable(text: str) -> bool:
+    if is_section_header(text):
+        return True
+    return not tokenize(text)
 
 
 def _strip_apostrophes(text: str) -> str:
@@ -26,11 +59,17 @@ def _strip_apostrophes(text: str) -> str:
 
 
 def normalize_token(word: str) -> str:
-    return "".join(_TOKEN.findall(_strip_apostrophes(word).lower()))
+    raw = "".join(_TOKEN.findall(_strip_apostrophes(word).lower()))
+    return _VOCABLE_CANON.get(raw, raw)
 
 
 def tokenize(text: str) -> list[str]:
-    return [t for t in _TOKEN.findall(_strip_apostrophes(text).lower()) if t]
+    out: list[str] = []
+    for t in _TOKEN.findall(_strip_apostrophes(text).lower()):
+        if not t:
+            continue
+        out.append(_VOCABLE_CANON.get(t, t))
+    return out
 
 
 def _norm_words(words: list[dict]) -> list[dict]:
@@ -65,15 +104,18 @@ def find_line(
     cursor: int,
     tokens: list[str],
     min_ratio: float = _MIN_RATIO,
-) -> tuple[int, int, float] | None:
-    """Return (start_index, end_index_exclusive, start_time) for the next match."""
+    require_first: bool = False,
+) -> tuple[int, int, float, float] | None:
+    """Return (start_index, end_index_exclusive, start_time, ratio) or None."""
     if not tokens or cursor >= len(words):
         return None
     n = len(tokens)
+    first = tokens[0]
     remaining = len(words) - cursor
     for i in range(remaining):
         best_ratio = -1.0
         best_wlen = n
+        best_toks: list[str] = []
         for wlen in range(max(1, n - 2), n + 5):
             window = words[cursor + i : cursor + i + wlen]
             if not window:
@@ -83,11 +125,45 @@ def find_line(
             if r > best_ratio:
                 best_ratio = r
                 best_wlen = len(window)
-        if best_ratio >= min_ratio:
-            start_i = cursor + i
-            end_i = start_i + best_wlen
-            return start_i, end_i, float(words[start_i]["start"])
+                best_toks = wtoks
+        if best_ratio < min_ratio or not best_toks:
+            continue
+        # Window must start on this line. A long window that merely
+        # *contains* "give you up" at the end of the next chorus is not a hit.
+        if best_toks[0] != first:
+            if require_first or best_ratio < _MISSING_FIRST_RATIO:
+                continue
+        start_i = cursor + i
+        end_i = start_i + best_wlen
+        return start_i, end_i, float(words[start_i]["start"]), best_ratio
     return None
+
+
+def _later_line_owns_span(
+    official: list[dict],
+    index: int,
+    stream: list[dict],
+    cursor: int,
+    hit: tuple[int, int, float, float],
+) -> bool:
+    """True if a later official line matches earlier in the same leftover stream.
+
+    Stops backing fragments like "Give you up" from eating the next chorus.
+    """
+    c_start = hit[0]
+    seen = 0
+    for j in range(index + 1, len(official)):
+        text = str(official[j].get("text") or "")
+        if is_nonsingable(text):
+            continue
+        toks = tokenize(text)
+        later = find_line(stream, cursor, toks)
+        if later is not None and later[0] < c_start:
+            return True
+        seen += 1
+        if seen >= _LOOKAHEAD:
+            break
+    return False
 
 
 def spread_over_words(lines: list[dict], words: list[dict]) -> list[dict]:
@@ -98,11 +174,7 @@ def spread_over_words(lines: list[dict], words: list[dict]) -> list[dict]:
     t1 = float(words[-1].get("end") or words[-1]["start"])
     if t1 <= t0:
         t1 = t0 + max(len(lines), 1) * 2.0
-    singable = [
-        l
-        for l in lines
-        if not is_section_header(str(l.get("text") or "")) and tokenize(str(l.get("text") or ""))
-    ]
+    singable = [l for l in lines if not is_nonsingable(str(l.get("text") or ""))]
     if not singable:
         return lines
     step = (t1 - t0) / max(len(singable), 1)
@@ -118,7 +190,7 @@ def interpolate_unmatched(lines: list[dict]) -> list[dict]:
     for i, line in enumerate(lines):
         if line.get("time") is not None:
             continue
-        if is_section_header(str(line.get("text") or "")):
+        if is_nonsingable(str(line.get("text") or "")):
             continue
         prev_i = None
         next_i = None
@@ -135,7 +207,7 @@ def interpolate_unmatched(lines: list[dict]) -> list[dict]:
         gap = [
             k
             for k in range(prev_i + 1, next_i)
-            if not is_section_header(str(lines[k].get("text") or ""))
+            if not is_nonsingable(str(lines[k].get("text") or ""))
         ]
         if not gap:
             continue
@@ -151,7 +223,8 @@ def align_lines(lines: list[dict], words: list[dict]) -> dict[str, Any]:
     Stamp times onto a copy of `lines` using Whisper words.
 
     Returns {lines, matched, unmatched} where unmatched counts singable lines
-    that never matched a word window (before interpolation).
+    that never matched a word window. Unmatched lines stay untimed so the
+    admin can fill them in between correctly timed main lines.
     """
     official = []
     for raw in lines or []:
@@ -165,23 +238,29 @@ def align_lines(lines: list[dict], words: list[dict]) -> dict[str, Any]:
     matched = 0
     unmatched = 0
 
-    for line in official:
+    for i, line in enumerate(official):
         text = line["text"]
-        if is_section_header(text):
+        if is_nonsingable(text):
             continue
         tokens = tokenize(text)
-        if not tokens:
-            continue
-        hit = find_line(stream, cursor, tokens)
+        parenthetical = is_parenthetical(text)
+        hit = find_line(
+            stream,
+            cursor,
+            tokens,
+            min_ratio=0.70 if parenthetical else _MIN_RATIO,
+            require_first=parenthetical,
+        )
+        if hit is not None and _later_line_owns_span(official, i, stream, cursor, hit):
+            hit = None
         if hit is None:
             unmatched += 1
             continue
-        _start_i, end_i, start_t = hit
+        _start_i, end_i, start_t, _ratio_v = hit
         line["time"] = round(float(start_t), 3)
         cursor = end_i
         matched += 1
 
-    interpolate_unmatched(official)
     method = "match"
     timed_n = sum(1 for l in official if l.get("time") is not None)
     if timed_n == 0 and stream:

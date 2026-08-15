@@ -162,6 +162,62 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 }
 .badge.completed { background: #14532d; color: #bbf7d0; }
 .badge.draft { background: #713f12; color: #fde68a; }
+/* YouTube search results (step 1) */
+.search-results-panel {
+  margin: 12px 0 16px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--panel2, #1c1c1e);
+  border: 1px solid #2c2c2e;
+}
+.search-results-list {
+  max-height: 360px;
+}
+.search-results-list li.search-result-item {
+  cursor: default;
+  align-items: stretch;
+  gap: 12px;
+}
+.search-results-list li.search-result-item:hover {
+  background: #2c2c2e;
+}
+.search-result-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+.search-thumb {
+  width: 96px;
+  height: 54px;
+  object-fit: cover;
+  border-radius: 6px;
+  background: #111;
+  flex-shrink: 0;
+}
+.search-thumb-empty {
+  background: #111;
+}
+.search-result-text {
+  min-width: 0;
+  flex: 1;
+}
+.search-result-title {
+  font-weight: 500;
+  line-height: 1.3;
+  margin-bottom: 4px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.search-results-list .btn-search-download {
+  padding: 8px 12px;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
 .progress {
   height: 8px;
   background: #111;

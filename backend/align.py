@@ -13,6 +13,7 @@ from pathlib import Path
 import requests
 
 import library
+from lyrics import join_lyric_fragments
 
 WHISPER_URL = (os.environ.get("WHISPER_URL") or "").strip().rstrip("/")
 WHISPER_TOKEN = (os.environ.get("WHISPER_TOKEN") or "").strip()
@@ -217,10 +218,11 @@ def _run_align(job_id: str, track_id: str) -> None:
             progress=40.0,
             message="Sending audio to Whisper worker (this can take a few minutes)…",
         )
-        payload = _post_align(audio_path, content.get("lines") or [])
+        official = join_lyric_fragments(content.get("lines") or [])
+        payload = _post_align(audio_path, official)
         timed_lines = payload.get("lines") or []
         meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
-        applied = _apply_times(content.get("lines") or [], timed_lines)
+        applied = _apply_times(official, timed_lines)
         new_times = sum(1 for l in applied if l.get("time") is not None)
         if new_times == 0:
             raise RuntimeError(

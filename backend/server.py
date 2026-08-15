@@ -16,8 +16,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import library
 from align import probe_worker, start_align, worker_configured
-from download import start_download
-from lyrics import GeniusError, apply_even_timing, fetch_lyrics, lines_from_plain_text, parse_lrc
+from download import search_youtube, start_download
+from lyrics import (
+    GeniusError,
+    apply_even_timing,
+    fetch_lyrics,
+    lines_from_plain_text,
+    parse_lrc,
+    search_genius,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 PUBLIC = ROOT / "public"
@@ -309,6 +316,42 @@ class Handler(BaseHTTPRequestHandler):
             job = library.add_download_job(url_or_query)
             start_download(job["id"], url_or_query)
             return json_response(self, 202, {"job": job})
+
+        if path == "/api/youtube/search":
+            query = (body.get("query") or body.get("q") or "").strip()
+            if not query:
+                return json_response(self, 400, {"error": "query is required"})
+            try:
+                limit = int(body.get("limit") or 10)
+            except (TypeError, ValueError):
+                limit = 10
+            try:
+                results = search_youtube(query, limit=limit)
+            except ValueError as e:
+                return json_response(self, 400, {"error": str(e)})
+            except Exception as e:
+                return json_response(self, 502, {"error": f"YouTube search failed: {e}"})
+            return json_response(self, 200, {"query": query, "results": results})
+
+        if path == "/api/lyrics/search":
+            title = (body.get("title") or body.get("query") or body.get("q") or "").strip()
+            artist = (body.get("artist") or "").strip()
+            # Allow a single "query" field in title when artist empty
+            try:
+                limit = int(body.get("limit") or 10)
+            except (TypeError, ValueError):
+                limit = 10
+            try:
+                results = search_genius(title=title, artist=artist, limit=limit)
+            except GeniusError as e:
+                return json_response(self, 400, {"error": str(e)})
+            except Exception as e:
+                return json_response(self, 502, {"error": f"Genius search failed: {e}"})
+            return json_response(
+                self,
+                200,
+                {"title": title, "artist": artist, "results": results},
+            )
 
         if path == "/api/lyrics/fetch":
             title = (body.get("title") or "").strip()

@@ -21,6 +21,10 @@ const state = {
   userPreviewTrackId: null,
   userPreviewLines: [],
   userPreviewOffset: 0,
+  /** YouTube search hits for step 1 pick-list */
+  searchResults: [],
+  /** Genius search hits for step 2 pick-list */
+  geniusResults: [],
   // Delete-mode multi-select (steps 1, 2, 3)
   videoDeleteMode: false,
   videoDeleteChecked: new Set(),
@@ -843,22 +847,163 @@ async function removeCheckedTracks() {
 }
 
 // --- Download ---
-$("btnDownload").addEventListener("click", async () => {
-  const url_or_query = $("dlInput").value.trim();
-  if (!url_or_query) {
-    setStatus("dlStatus", "Enter a YouTube URL or search term.", true);
+function isYoutubeUrl(s) {
+  return /^https?:\/\//i.test((s || "").trim());
+}
+
+function formatViewCount(n) {
+  if (n == null || !Number.isFinite(Number(n))) return "";
+  const v = Number(n);
+  if (v >= 1_000_000_000) return `${(v / 1_000_000_000).toFixed(1).replace(/\.0$/, "")}B views`;
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1).replace(/\.0$/, "")}M views`;
+  if (v >= 1_000) return `${(v / 1_000).toFixed(1).replace(/\.0$/, "")}K views`;
+  return `${v} views`;
+}
+
+function setDownloadButtonsDisabled(disabled) {
+  $("btnDownload").disabled = disabled;
+  $("btnSearchDownload").disabled = disabled;
+}
+
+function clearSearchResults() {
+  state.searchResults = [];
+  const panel = $("searchResultsPanel");
+  const list = $("searchResultsList");
+  const meta = $("searchResultsMeta");
+  if (panel) panel.classList.add("hidden");
+  if (list) list.innerHTML = "";
+  if (meta) meta.textContent = "Pick a video to download.";
+}
+
+function renderSearchResults(query, results) {
+  state.searchResults = results || [];
+  const panel = $("searchResultsPanel");
+  const list = $("searchResultsList");
+  const meta = $("searchResultsMeta");
+  if (!panel || !list) return;
+
+  if (!state.searchResults.length) {
+    panel.classList.remove("hidden");
+    meta.textContent = `No results for “${query}”.`;
+    list.innerHTML = `<li class="muted">No videos found. Try a different search term.</li>`;
     return;
   }
-  $("btnDownload").disabled = true;
-  setStatus("dlStatus", "Starting download via yt-dlp…");
+
+  panel.classList.remove("hidden");
+  meta.textContent = `${state.searchResults.length} result${state.searchResults.length === 1 ? "" : "s"} for “${query}” — click Download on the one you want.`;
+  list.innerHTML = state.searchResults
+    .map((r, i) => {
+      const title = escapeHtml(r.title || "Untitled");
+      const channel = escapeHtml(r.channel || "Unknown channel");
+      const dur = escapeHtml(r.duration_string || "");
+      const views = escapeHtml(formatViewCount(r.view_count));
+      const metaBits = [channel, dur, views].filter(Boolean).join(" · ");
+      const thumb = r.thumbnail
+        ? `<img class="search-thumb" src="${escapeHtml(r.thumbnail)}" alt="" loading="lazy" />`
+        : `<div class="search-thumb search-thumb-empty"></div>`;
+      return `<li class="search-result-item" data-idx="${i}">
+        <div class="search-result-main">
+          ${thumb}
+          <div class="search-result-text">
+            <div class="search-result-title">${title}</div>
+            <div class="meta">${metaBits}</div>
+          </div>
+        </div>
+        <div class="track-actions">
+          <button type="button" class="btn-search-download" data-idx="${i}" style="flex:0">Download</button>
+        </div>
+      </li>`;
+    })
+    .join("");
+}
+
+async function startDownloadJob(url_or_query, statusMsg) {
+  setDownloadButtonsDisabled(true);
+  // Disable per-result download buttons while a job runs
+  document.querySelectorAll(".btn-search-download").forEach((b) => {
+    b.disabled = true;
+  });
+  $("dlProgressFill").style.width = "0%";
+  setStatus("dlStatus", statusMsg);
   try {
     const data = await api("/api/download", { method: "POST", body: { url_or_query } });
-    const jobId = data.job.id;
-    pollDownload(jobId);
+    pollDownload(data.job.id);
   } catch (e) {
     setStatus("dlStatus", e.message, true);
-    $("btnDownload").disabled = false;
+    setDownloadButtonsDisabled(false);
+    document.querySelectorAll(".btn-search-download").forEach((b) => {
+      b.disabled = false;
+    });
   }
+}
+
+$("btnDownload").addEventListener("click", async () => {
+  const value = $("dlInput").value.trim();
+  if (!value) {
+    setStatus("dlStatus", "Paste a YouTube URL first.", true);
+    return;
+  }
+  if (!isYoutubeUrl(value)) {
+    setStatus(
+      "dlStatus",
+      "That doesn’t look like a URL. Paste a YouTube link, or use Search for a song name.",
+      true
+    );
+    return;
+  }
+  await startDownloadJob(value, "Downloading from URL via yt-dlp…");
+});
+
+$("btnSearchDownload").addEventListener("click", async () => {
+  const value = $("dlInput").value.trim();
+  if (!value) {
+    setStatus("dlStatus", "Enter a song name or search term.", true);
+    return;
+  }
+  if (isYoutubeUrl(value)) {
+    setStatus(
+      "dlStatus",
+      "That looks like a URL. Use Download URL instead of Search.",
+      true
+    );
+    return;
+  }
+  setDownloadButtonsDisabled(true);
+  setStatus("dlStatus", `Searching YouTube for “${value}”…`);
+  try {
+    const data = await api("/api/youtube/search", {
+      method: "POST",
+      body: { query: value, limit: 10 },
+    });
+    const results = data.results || [];
+    renderSearchResults(value, results);
+    if (results.length) {
+      setStatus("dlStatus", `Found ${results.length} result${results.length === 1 ? "" : "s"}. Pick one to download.`, false, true);
+    } else {
+      setStatus("dlStatus", "No YouTube results for that search.", true);
+    }
+  } catch (e) {
+    setStatus("dlStatus", e.message, true);
+  } finally {
+    setDownloadButtonsDisabled(false);
+  }
+});
+
+$("btnClearSearchResults")?.addEventListener("click", () => {
+  clearSearchResults();
+  setStatus("dlStatus", "Search results cleared.");
+});
+
+$("searchResultsList")?.addEventListener("click", async (e) => {
+  const btn = e.target.closest(".btn-search-download");
+  if (!btn) return;
+  const idx = Number(btn.dataset.idx);
+  const item = state.searchResults[idx];
+  if (!item || !item.url) {
+    setStatus("dlStatus", "Invalid search result.", true);
+    return;
+  }
+  await startDownloadJob(item.url, `Downloading “${item.title || item.url}” via yt-dlp…`);
 });
 
 function pollDownload(jobId) {
@@ -871,7 +1016,10 @@ function pollDownload(jobId) {
       setStatus("dlStatus", `${job.status}: ${job.message || ""}`);
       if (job.status === "done") {
         clearInterval(state.pollTimer);
-        $("btnDownload").disabled = false;
+        setDownloadButtonsDisabled(false);
+        document.querySelectorAll(".btn-search-download").forEach((b) => {
+          b.disabled = false;
+        });
         $("dlProgressFill").style.width = "100%";
         await refreshVideos();
         if (job.video_id) {
@@ -882,18 +1030,178 @@ function pollDownload(jobId) {
         }
       } else if (job.status === "error") {
         clearInterval(state.pollTimer);
-        $("btnDownload").disabled = false;
+        setDownloadButtonsDisabled(false);
+        document.querySelectorAll(".btn-search-download").forEach((b) => {
+          b.disabled = false;
+        });
         setStatus("dlStatus", job.message || "Download failed", true);
       }
     } catch (e) {
       clearInterval(state.pollTimer);
-      $("btnDownload").disabled = false;
+      setDownloadButtonsDisabled(false);
+      document.querySelectorAll(".btn-search-download").forEach((b) => {
+        b.disabled = false;
+      });
       setStatus("dlStatus", e.message, true);
     }
   }, 1000);
 }
 
 // --- Lyrics fetch ---
+function setLyricsButtonsDisabled(disabled) {
+  if ($("btnFetchLyrics")) $("btnFetchLyrics").disabled = disabled;
+  if ($("btnSearchLyrics")) $("btnSearchLyrics").disabled = disabled;
+  document.querySelectorAll(".btn-genius-import").forEach((b) => {
+    b.disabled = disabled;
+  });
+}
+
+function clearGeniusResults() {
+  state.geniusResults = [];
+  const panel = $("geniusResultsPanel");
+  const list = $("geniusResultsList");
+  const meta = $("geniusResultsMeta");
+  if (panel) panel.classList.add("hidden");
+  if (list) list.innerHTML = "";
+  if (meta) meta.textContent = "Pick a song to import lyrics.";
+}
+
+function renderGeniusResults(queryLabel, results) {
+  state.geniusResults = results || [];
+  const panel = $("geniusResultsPanel");
+  const list = $("geniusResultsList");
+  const meta = $("geniusResultsMeta");
+  if (!panel || !list) return;
+
+  if (!state.geniusResults.length) {
+    panel.classList.remove("hidden");
+    meta.textContent = `No Genius hits for ${queryLabel}.`;
+    list.innerHTML = `<li class="muted">No songs found. Try a shorter title (song name only), a different artist spelling, or paste a genius.com URL.</li>`;
+    return;
+  }
+
+  panel.classList.remove("hidden");
+  meta.textContent = `${state.geniusResults.length} result${state.geniusResults.length === 1 ? "" : "s"} for ${queryLabel} — click Import on the one you want.`;
+  list.innerHTML = state.geniusResults
+    .map((r, i) => {
+      const title = escapeHtml(r.title || "Unknown");
+      const artist = escapeHtml(r.artist || "");
+      const full = escapeHtml(r.full_title || `${r.title} – ${r.artist}`);
+      const badge = r.is_translation
+        ? `<span class="badge" title="Community translation / romanization">translation</span>`
+        : `<span class="badge completed">original</span>`;
+      const thumb = r.thumbnail
+        ? `<img class="search-thumb" src="${escapeHtml(r.thumbnail)}" alt="" loading="lazy" />`
+        : `<div class="search-thumb search-thumb-empty"></div>`;
+      return `<li class="search-result-item" data-idx="${i}">
+        <div class="search-result-main">
+          ${thumb}
+          <div class="search-result-text">
+            <div class="search-result-title">${title}${artist ? ` <span class="meta">– ${artist}</span>` : ""}</div>
+            <div class="meta">${full}</div>
+          </div>
+        </div>
+        <div class="track-actions">
+          ${badge}
+          <button type="button" class="btn-genius-import" data-idx="${i}" style="flex:0">Import</button>
+        </div>
+      </li>`;
+    })
+    .join("");
+}
+
+async function importGeniusLyrics({ title = "", artist = "", url = "" }, statusMsg) {
+  setLyricsButtonsDisabled(true);
+  setStatus("lyrStatus", statusMsg || "Fetching from Genius.com…");
+  try {
+    const data = await api("/api/lyrics/fetch", {
+      method: "POST",
+      body: { title, artist, url },
+    });
+    setStatus(
+      "lyrStatus",
+      `Fetched: ${data.lyrics.title} – ${data.lyrics.artist} (${data.lyrics.line_count} lines)`,
+      false,
+      true
+    );
+    state.selectedLyricsId = data.lyrics.id;
+    $("selLyrics").textContent = `${data.lyrics.title} – ${data.lyrics.artist}`;
+    $("trkTitle").value = data.lyrics.title;
+    $("trkArtist").value = data.lyrics.artist;
+    await refreshLyrics();
+    await loadLyricsEditor(data.lyrics.id);
+    return data;
+  } catch (e) {
+    setStatus("lyrStatus", e.message, true);
+    throw e;
+  } finally {
+    setLyricsButtonsDisabled(false);
+  }
+}
+
+$("btnSearchLyrics")?.addEventListener("click", async () => {
+  const title = $("lyrTitle").value.trim();
+  const artist = $("lyrArtist").value.trim();
+  const url = $("lyrUrl").value.trim();
+  if (url && /genius\.com/i.test(url)) {
+    setStatus("lyrStatus", "That looks like a Genius URL — use Fetch instead of Search.", true);
+    return;
+  }
+  if (!title && !artist) {
+    setStatus("lyrStatus", "Enter a song title and/or artist to search Genius.", true);
+    return;
+  }
+  setLyricsButtonsDisabled(true);
+  const label = [artist, title].filter(Boolean).map((s) => `“${s}”`).join(" · ");
+  setStatus("lyrStatus", `Searching Genius for ${label}…`);
+  try {
+    const data = await api("/api/lyrics/search", {
+      method: "POST",
+      body: { title, artist, limit: 10 },
+    });
+    const results = data.results || [];
+    renderGeniusResults(label, results);
+    if (results.length) {
+      setStatus(
+        "lyrStatus",
+        `Found ${results.length} Genius result${results.length === 1 ? "" : "s"}. Pick one to import.`,
+        false,
+        true
+      );
+    } else {
+      setStatus("lyrStatus", "No Genius results. Try a shorter song title only.", true);
+    }
+  } catch (e) {
+    setStatus("lyrStatus", e.message, true);
+  } finally {
+    setLyricsButtonsDisabled(false);
+  }
+});
+
+$("btnClearGeniusResults")?.addEventListener("click", () => {
+  clearGeniusResults();
+  setStatus("lyrStatus", "Genius results cleared.");
+});
+
+$("geniusResultsList")?.addEventListener("click", async (e) => {
+  const btn = e.target.closest(".btn-genius-import");
+  if (!btn) return;
+  const idx = Number(btn.dataset.idx);
+  const item = state.geniusResults[idx];
+  if (!item || !item.url) {
+    setStatus("lyrStatus", "Invalid Genius result.", true);
+    return;
+  }
+  try {
+    await importGeniusLyrics(
+      { url: item.url },
+      `Importing “${item.title || item.full_title}” from Genius…`
+    );
+  } catch {
+    /* status already set */
+  }
+});
+
 $("btnFetchLyrics").addEventListener("click", async () => {
   const title = $("lyrTitle").value.trim();
   const artist = $("lyrArtist").value.trim();
@@ -902,24 +1210,13 @@ $("btnFetchLyrics").addEventListener("click", async () => {
     setStatus("lyrStatus", "Enter title/artist or a Genius URL.", true);
     return;
   }
-  $("btnFetchLyrics").disabled = true;
-  setStatus("lyrStatus", "Fetching from Genius.com…");
   try {
-    const data = await api("/api/lyrics/fetch", {
-      method: "POST",
-      body: { title, artist, url },
-    });
-    setStatus("lyrStatus", `Fetched: ${data.lyrics.title} – ${data.lyrics.artist} (${data.lyrics.line_count} lines)`, false, true);
-    state.selectedLyricsId = data.lyrics.id;
-    $("selLyrics").textContent = `${data.lyrics.title} – ${data.lyrics.artist}`;
-    $("trkTitle").value = data.lyrics.title;
-    $("trkArtist").value = data.lyrics.artist;
-    await refreshLyrics();
-    await loadLyricsEditor(data.lyrics.id);
-  } catch (e) {
-    setStatus("lyrStatus", e.message, true);
-  } finally {
-    $("btnFetchLyrics").disabled = false;
+    await importGeniusLyrics(
+      { title, artist, url },
+      url ? "Fetching Genius URL…" : "Fetching best Genius match…"
+    );
+  } catch {
+    /* status already set */
   }
 });
 

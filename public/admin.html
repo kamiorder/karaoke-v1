@@ -22,11 +22,22 @@
         <h2>1. Download MV (yt-dlp)</h2>
         <label for="dlInput">YouTube URL or search term</label>
         <div class="row">
-          <input type="text" id="dlInput" placeholder="https://www.youtube.com/watch?v=… or song name" />
-          <button id="btnDownload" style="flex:0">Download</button>
+          <input type="text" id="dlInput" placeholder="Paste a YouTube URL, or type a song name to search" />
+          <button type="button" id="btnDownload" style="flex:0" title="Download from a YouTube URL">Download URL</button>
+          <button type="button" id="btnSearchDownload" class="secondary" style="flex:0" title="Search YouTube and pick a result">Search</button>
         </div>
         <div class="progress" id="dlProgressBar"><span id="dlProgressFill"></span></div>
-        <p class="status" id="dlStatus">Ready.</p>
+        <p class="status" id="dlStatus">Ready. Use <strong>Download URL</strong> with a link, or <strong>Search</strong> then pick a result to download.</p>
+        <div id="searchResultsPanel" class="search-results-panel hidden">
+          <div class="track-lyrics-header" style="margin-bottom:8px">
+            <div>
+              <h3 style="margin:0">Search results</h3>
+              <p class="muted" style="margin:4px 0 0" id="searchResultsMeta">Pick a video to download.</p>
+            </div>
+            <button type="button" id="btnClearSearchResults" class="secondary" style="flex:0">Clear</button>
+          </div>
+          <ul class="list search-results-list" id="searchResultsList"></ul>
+        </div>
         <h3>Downloaded MVs</h3>
         <p class="muted" style="margin-top:0">Click an MV to select it for matching. Turn on Delete mode to multi-select for removal.</p>
         <div class="row track-toolbar" style="margin-top:0;margin-bottom:8px">
@@ -42,17 +53,30 @@
         <div class="row">
           <div>
             <label for="lyrTitle">Song title</label>
-            <input type="text" id="lyrTitle" placeholder="Song title" />
+            <input type="text" id="lyrTitle" placeholder="e.g. Woke Up In Tokyo" />
           </div>
           <div>
-            <label for="lyrArtist">Artist</label>
-            <input type="text" id="lyrArtist" placeholder="Artist" />
+            <label for="lyrArtist">Artist (optional)</label>
+            <input type="text" id="lyrArtist" placeholder="e.g. BABYMONSTER" />
           </div>
         </div>
         <label for="lyrUrl">Or Genius URL (optional)</label>
-        <input type="text" id="lyrUrl" placeholder="https://genius.com/…" />
-        <button id="btnFetchLyrics">Fetch from Genius</button>
-        <p class="status" id="lyrStatus">Ready.</p>
+        <div class="row">
+          <input type="text" id="lyrUrl" placeholder="https://genius.com/…-lyrics" />
+          <button type="button" id="btnSearchLyrics" class="secondary" style="flex:0" title="Search Genius and pick a result">Search Genius</button>
+          <button type="button" id="btnFetchLyrics" style="flex:0" title="Fetch using URL, or auto-pick best search match">Fetch</button>
+        </div>
+        <p class="status" id="lyrStatus">Ready. Prefer <strong>Search Genius</strong> then pick a result; or paste a Genius URL and <strong>Fetch</strong>.</p>
+        <div id="geniusResultsPanel" class="search-results-panel hidden">
+          <div class="track-lyrics-header" style="margin-bottom:8px">
+            <div>
+              <h3 style="margin:0">Genius results</h3>
+              <p class="muted" style="margin:4px 0 0" id="geniusResultsMeta">Pick a song to import lyrics.</p>
+            </div>
+            <button type="button" id="btnClearGeniusResults" class="secondary" style="flex:0">Clear</button>
+          </div>
+          <ul class="list search-results-list" id="geniusResultsList"></ul>
+        </div>
         <h3>Lyrics library</h3>
         <p class="muted" style="margin-top:0">Click lyrics to select and edit. Turn on Delete mode to multi-select for removal.</p>
         <div class="row track-toolbar" style="margin-top:0;margin-bottom:8px">
